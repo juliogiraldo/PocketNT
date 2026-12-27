@@ -499,7 +499,8 @@ NTSTATUS wait_for_instance(u64 in, u32 in_len) {
 
 constexpr u32 FSCTL_PIPE_DISCONNECT = 0x110004, FSCTL_PIPE_LISTEN = 0x110008,
               FSCTL_PIPE_PEEK = 0x11400C, FSCTL_PIPE_TRANSCEIVE = 0x11C017, FSCTL_PIPE_WAIT = 0x110018,
-              FSCTL_PIPE_IMPERSONATE = 0x11001C, FSCTL_PIPE_GET_CONNECTION_ATTRIBUTE = 0x110030;
+              FSCTL_PIPE_IMPERSONATE = 0x11001C, FSCTL_PIPE_GET_PIPE_ATTRIBUTE = 0x110028,
+              FSCTL_PIPE_GET_CONNECTION_ATTRIBUTE = 0x110030;
 
 NTSTATUS pipe_fsctl(Call& c, const std::shared_ptr<File>& file, u32 code, u64 in, u32 in_len, u64 out, u32 out_len, u64& info,
                     bool& completed) {
@@ -574,13 +575,16 @@ NTSTATUS pipe_fsctl(Call& c, const std::shared_ptr<File>& file, u32 code, u64 in
             c.th->token = t;
             return st::SUCCESS;
         }
-        case FSCTL_PIPE_GET_CONNECTION_ATTRIBUTE: {  // "ClientProcessId" and the like
+        case FSCTL_PIPE_GET_PIPE_ATTRIBUTE:          // GetNamedPipeServerProcessId asks the pipe,
+        case FSCTL_PIPE_GET_CONNECTION_ATTRIBUTE: {  // GetNamedPipeClientProcessId the connection
             std::string what(gp<char>(in), strnlen(gp<char>(in), in_len));
             if (what != "ClientProcessId" && what != "ServerProcessId") return st::OBJECT_NAME_NOT_FOUND;
             if (out_len < 4) return st::BUFFER_TOO_SMALL;
             ucred who{};
             socklen_t n = sizeof who;
             getsockopt(f.fd, SOL_SOCKET, SO_PEERCRED, &who, &n);
+            // Either end can ask about both, and one of them is its own.
+            if ((what == "ServerProcessId") == (f.pipe != nullptr)) who.pid = getpid();
             u64 pid = static_cast<u64>(who.pid) * 8;
             info = std::min<u32>(out_len, 8);
             std::memcpy(gp<void>(out), &pid, info);
