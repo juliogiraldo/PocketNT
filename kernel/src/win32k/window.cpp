@@ -199,6 +199,7 @@ void bury(Window* w) {
     if (w->dead) return;
     w->dead = true;
     u64 h = w->hwnd;
+    if (Queue* q = find_queue(w->top()->tid); q && q->focus == h) q->focus = 0;
     if (Queue* q = find_queue(w->tid)) {
         if (q->focus == h) q->focus = 0;
         if (q->active == h) q->active = 0;

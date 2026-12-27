@@ -1189,14 +1189,30 @@ NTSYS(NtUserReleaseCapture) {
     return 1;
 }
 
+// The windows of one tree share the focus, also where they are of several threads, as a browser's page is in the window of
+// the program that shows it: the thread of the top one, which gets the keys, knows it, and so does the one that has it.
+static void store_focus(Queue& q, u64 hwnd) {
+    q.focus = hwnd;
+    if (q.cti) *gp<u64>(q.cti + cti::hwndFocus) = hwnd;
+}
+
 void set_focus(Call& c, Window* w) {
-    Queue& q = queue_of(w32(c).tid);
-    u64 old = q.focus, h = w ? w->hwnd : 0;
-    if (old == h) return;
+    Queue& me = queue_of(w32(c).tid);
+    Window* in = w ? w : window(me.focus);
+    Window* top = in ? in->top() : nullptr;
+    Queue& q = top && top->tid ? queue_of(top->tid) : me;
+    const u64 old = q.focus, h = w ? w->hwnd : 0;
+    Queue* its = w ? &queue_of(w->tid) : nullptr;
+    const u64 left = its && its->focus != old ? its->focus : 0;  // it had the focus in another tree
+    if (old == h && !left) return;
     if (h && (call_hooks(c, WH_CBT, HCBT_SETFOCUS, h, old) || w->dead)) return;
-    q.focus = h;
-    sync_cti(c, q);
-    if (Window* o = window(old)) send_message(c, o, 0x08 /*WM_KILLFOCUS*/, h, 0);
+    if (Window* o = window(old))
+        if (Queue* oq = find_queue(o->tid); oq && oq->focus == old) store_focus(*oq, 0);
+    store_focus(q, h);
+    if (its) store_focus(*its, h);
+    sync_cti(c, me);
+    if (Window* o = window(left)) send_message(c, o, 0x08 /*WM_KILLFOCUS*/, h, 0);
+    if (Window* o = window(old); o && old != h) send_message(c, o, 0x08 /*WM_KILLFOCUS*/, h, 0);
     if (q.focus != h) return;  // the focus moved again meanwhile
     if (w && !w->dead) send_message(c, w, 0x07 /*WM_SETFOCUS*/, window(old) ? old : 0, 0);
     if (h) window_event(EVENT_FOCUS, h, -4 /*OBJID_CLIENT*/);
@@ -1271,10 +1287,10 @@ NTSYS(NtUserSetFocus) {
     Queue& q = queue_of(w32(c).tid);
     u64 old = q.focus, h = c.arg(0);
     Window* w = h ? window(h) : nullptr;
-    if (h && (!w || w->tid != q.tid || !enabled(w))) return 0;
+    if (h && (!w || (w->tid != q.tid && w->top()->tid != q.tid) || !enabled(w))) return 0;
     if (w) {
         Window* t = w->top();
-        if (q.active != t->hwnd && t->top_level() && !(t->style() & WS_MINIMIZE)) {
+        if (queue_of(t->tid).active != t->hwnd && t->top_level() && !(t->style() & WS_MINIMIZE)) {
             activate(&c, t);
             if (w->dead) return 0;
         }
