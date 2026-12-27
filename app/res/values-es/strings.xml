@@ -180,4 +180,14 @@
     <string name="update_is_off">PocketNT no busca versiones nuevas por su cuenta.</string>
     <string name="update_turn_off">Desactivar</string>
     <string name="update_turn_on">Activar</string>
+
+    <!-- The list of Windows' programs in Android -->
+    <string name="no_window_yet">%1$s aún no ha abierto ninguna ventana.</string>
+    <string name="apps_title">Inicio</string>
+    <string name="apps_search">Buscar programas</string>
+    <string name="apps_pinned">Anclados</string>
+    <string name="apps_all">Todos</string>
+    <string name="apps_desktop">Escritorio</string>
+    <string name="apps_off">¿Apagar Windows? Se perderá lo que sus programas no hayan guardado.</string>
+    <string name="apps_none">La lista de programas se crea cuando ha arrancado el escritorio de Windows.</string>
 </resources>
