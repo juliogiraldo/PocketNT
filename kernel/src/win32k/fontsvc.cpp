@@ -202,7 +202,10 @@ NTSYS(NtGdiGetRealizationInfo) {
     *gp<u32>(p + 4) = 3;  // TrueType, scalable
     *gp<u32>(p + 8) = f->id;
     *gp<u32>(p + 0xC) = id;
-    if (*gp<u32>(p) >= 0x18) {
+    const u32 size = *gp<u32>(p);
+    if (size >= 0x18) {
+        // What newer callers have room for (0x32C bytes in all) is not known: nothing of it. Theirs is not always cleared.
+        if (size <= 0x32C) std::memset(gp<void>(p + 0x18), 0, size - 0x18);
         *gp<u32>(p + 0x10) = 1;
         *gp<u16>(p + 0x14) = static_cast<u16>(f->file->index);
         *gp<u16>(p + 0x16) = static_cast<u16>((f->bold_synth ? 1 : 0) | (f->italic && !f->file->italic ? 2 : 0));
