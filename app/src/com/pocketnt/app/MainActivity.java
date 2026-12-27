@@ -108,6 +108,13 @@ public final class MainActivity extends PanelActivity {
             if (isDestroyed() || panel == null) return;
             showHint();
             SharedPreferences prefs = getSharedPreferences("app", MODE_PRIVATE);
+            if (!session.kernel.runsX86() && !prefs.getBoolean("told of x86", false)) {
+                prefs.edit().putBoolean("told of x86", true).apply();
+                new AlertDialog.Builder(this).setTitle(R.string.x86_missing_title).setMessage(R.string.x86_missing_about)
+                        .setPositiveButton(R.string.bar_again, (d, w) -> showSetup(false, true))
+                        .setNegativeButton(R.string.later, null).show();
+                return;
+            }
             String told = Gpu.name();
             if (Gpu.fits() || told.equals(prefs.getString("told of gpu", null))) {
                 Updates.look(this);

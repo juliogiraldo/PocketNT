@@ -44,6 +44,14 @@ final class Kernel {
         return new File(ctx.getApplicationInfo().nativeLibraryDir, "libpocketnt.so");
     }
 
+    /** Whether Windows was installed with what 32-bit programs need. The kernel looks for the same files. */
+    boolean runsX86() {
+        File windows = new File(root(), "Windows");
+        for (String f : new String[] {"System32/wow64.dll", "System32/wow64win.dll", "System32/xtajit.dll", "SysWOW64/ntdll.dll"})
+            if (!new File(windows, f).exists()) return false;
+        return true;
+    }
+
     File root() {
         return new File(ctx.getFilesDir(), "rootfs");
     }

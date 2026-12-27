@@ -96,7 +96,9 @@
     <string name="bar_hint">Toca aquí para ver el menú: teclado, programas y más</string>
     <string name="bar_awake">Mantener la pantalla encendida</string>
     <string name="x86_title">Un programa de 32 bits</string>
-    <string name="x86_about">%1$s es un programa de 32 bits (x86). PocketNT ejecuta programas de 64 bits: para ARM64 y para Intel y AMD (x64).\n\nMuchos programas de 64 bits vienen en un instalador de 32 bits. En ese caso, descarga la versión ZIP, portable o MSI del programa, o descomprime el instalador con 7-Zip.</string>
+    <string name="x86_about">%1$s es un programa de 32 bits (x86). El Windows que tienes se instaló sin los archivos que necesitan esos programas. Para ejecutarlo, elige «Reinstalar Windows» en el menú.\n\nO usa la versión de 64 bits del programa, en ZIP, portable o MSI.</string>
+    <string name="x86_missing_title">Los programas de 32 bits necesitan reinstalar Windows</string>
+    <string name="x86_missing_about">Esta versión de PocketNT también ejecuta programas de 32 bits (x86), como muchos instaladores. El Windows que tienes se instaló sin los archivos que necesitan. Para usarlos, vuelve a instalar Windows.\n\nSe conserva lo que haya en el escritorio y en Documentos, Descargas, Imágenes, Música y Vídeos. Los programas instalados y los ajustes se eliminan.\n\nTambién puedes hacerlo más tarde desde el menú: Reinstalar Windows.</string>
     <string name="awake_on">La pantalla sigue encendida mientras PocketNT está abierto.</string>
     <string name="awake_off">La pantalla se apaga según los ajustes de Android, salvo mientras la necesite un programa, como un reproductor de vídeo.</string>
     <string name="bar_keyboard">Teclado</string>

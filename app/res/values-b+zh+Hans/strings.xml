@@ -87,7 +87,9 @@
     <string name="bar_hint">点这里打开菜单：键盘、程序等</string>
     <string name="bar_awake">保持屏幕常亮</string>
     <string name="x86_title">这是 32 位程序</string>
-    <string name="x86_about">%1$s 是 32 位（x86）程序。PocketNT 运行 64 位程序：ARM64 的，以及 Intel 和 AMD 的（x64）。\n\n很多 64 位程序的安装包本身是 32 位的。请改下 ZIP、便携版或 MSI，或者用 7-Zip 解开安装包。</string>
+    <string name="x86_about">%1$s 是 32 位（x86）程序。现在的 Windows 安装时没有带上这类程序需要的文件。要运行它，请在菜单里选择“重新安装 Windows”。\n\n也可以改用这个程序的 64 位版本（ZIP、便携版或 MSI）。</string>
+    <string name="x86_missing_title">运行 32 位程序需要重新安装 Windows</string>
+    <string name="x86_missing_about">这个版本的 PocketNT 也能运行 32 位（x86）程序，很多安装包就是这样的程序。现在的 Windows 安装时没有带上它们需要的文件。要使用它们，请重新安装 Windows。\n\n桌面、文档、下载、图片、音乐和视频里的内容会保留。已安装的程序和设置会被删除。\n\n也可以以后从菜单里操作：重新安装 Windows。</string>
     <string name="x86_unpack">提取里面的程序</string>
     <string name="awake_on">PocketNT 打开时屏幕保持常亮。</string>
     <string name="awake_off">屏幕按 Android 的设置关闭；视频播放器等程序需要时仍保持常亮。</string>

@@ -336,7 +336,7 @@ abstract class PanelActivity extends Activity implements Link.Listener {
         if (l != null) l.start(program);
     }
 
-    /** A 32-bit program was started: what that means, and what may help. */
+    /** A 32-bit program was started, and Windows was installed without what those need: what may help. */
     void wrongProcessor(String program) {
         if (isFinishing()) return;
         int sep = Math.max(program.lastIndexOf('\\'), program.lastIndexOf('/'));

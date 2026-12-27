@@ -99,7 +99,9 @@
     <string name="bar_hint">Tap here for the menu: keyboard, programs and more</string>
     <string name="bar_awake">Keep the screen on</string>
     <string name="x86_title">A 32-bit program</string>
-    <string name="x86_about">%1$s is a 32-bit program (x86). PocketNT runs 64-bit programs: for ARM64, and for Intel and AMD (x64).\n\nMany 64-bit programs come in a 32-bit installer. Then take the program\'s ZIP, portable or MSI download, or unpack the installer with 7-Zip.</string>
+    <string name="x86_about">%1$s is a 32-bit program (x86). The Windows you have was installed without the files those need. To run it, choose \"Install Windows again\" in the menu.\n\nOr use the 64-bit version of the program, as a ZIP, portable or MSI download.</string>
+    <string name="x86_missing_title">32-bit programs need a new installation</string>
+    <string name="x86_missing_about">This version of PocketNT also runs 32-bit programs (x86), such as many installers. The Windows you have was installed without the files they need. To use them, install Windows again.\n\nWhat is on the desktop and in Documents, Downloads, Pictures, Music and Videos stays. Installed programs and settings are removed.\n\nYou can also do it later, from the menu: Install Windows again.</string>
     <string name="x86_unpack">Take out the program</string>
     <string name="awake_on">The screen stays on while PocketNT is open.</string>
     <string name="awake_off">The screen turns off as set in Android, but not while a program such as a video player needs it.</string>
