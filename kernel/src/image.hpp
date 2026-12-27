@@ -112,6 +112,7 @@ extern u64 g_translator, g_translator_end;  // where xtajit64 is
 // with what the program can see below 2 GB.
 extern bool g_wow;       // this is one
 extern u64 g_peb32;
+constexpr u64 kTeb32 = 0x2000;  // from the 64-bit TEB
 bool x86_allowed();      // wow64.dll, the translator and the 32-bit DLLs are there
 constexpr u64 kLow2G = 0x7FFEFFFF;  // as zero_bits: a mask of the addresses
 NTSTATUS read_image_info(int fd, ImageInfo& out);

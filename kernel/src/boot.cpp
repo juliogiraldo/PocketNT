@@ -289,7 +289,7 @@ static u64 x86_parameters(u64 pp) {
 // What a thread of an x86 program has besides: the 32-bit TEB after the other one, its own stack, and its registers at the top
 // of the 64-bit stack, where wow64.dll looks for them (TLS slot 1). The names are those of the public type information.
 static NTSTATUS setup_x86_thread(Thread* th, u64 reserve, u64& top) {
-    const u64 t = th->teb, t32 = t + 0x2000;
+    const u64 t = th->teb, t32 = t + kTeb32;
     auto at = [&](u32 off) -> u32& { return *gp<u32>(t32 + off); };
     u64 sb = 0, ss = align_up(reserve ? reserve : 1 << 20, kAllocationGranularity);
     NTSTATUS s = AddressSpace::get().allocate(sb, ss, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE, low_if_x86());
@@ -312,9 +312,9 @@ static NTSTATUS setup_x86_thread(Thread* th, u64 reserve, u64& top) {
     at(0xBFC) = static_cast<u32>(t32 + 0xC00);
     at(0xE0C) = static_cast<u32>(sb);           // DeallocationStack
     at(0xF70) = static_cast<u32>(t);            // GdiBatchCount: the 64-bit TEB
-    at(0xFDC) = static_cast<u32>(-0x2000);      // WowTebOffset
+    at(0xFDC) = static_cast<u32>(-kTeb32);      // WowTebOffset
     *gp<u64>(t + teb::ExceptionList) = t32;
-    *gp<i32>(t + 0x180C) = 0x2000;              // WowTebOffset
+    *gp<i32>(t + 0x180C) = kTeb32;              // WowTebOffset
     // WOW64_CPURESERVED {Flags, Machine}, and the x86 CONTEXT after it.
     constexpr u32 kContext = 0x2CC;
     top = align_down(top - 4 - kContext, 16);

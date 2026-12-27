@@ -1090,6 +1090,7 @@ static void* host_thread_main(void* p) {
     th->tid = static_cast<u64>(gettid()) * 8 + 4;
     *gp<u64>(th->teb + 0x48) = th->tid;   // ClientId.UniqueThread
     *gp<u64>(th->teb + 0x7E0) = th->tid;  // RealClientId.UniqueThread
+    if (g_wow) *gp<u32>(th->teb + kTeb32 + 0x24) = *gp<u32>(th->teb + kTeb32 + 0x6B8) = static_cast<u32>(th->tid);  // the same of the 32-bit TEB
     register_thread(th);
     sem_post(&si->started);
     if (suspended) {

@@ -274,27 +274,37 @@ NTSYS(NtQueryInformationProcess) {
 // {Flags, OperationType, ThreadDataCount, TlsIndex or PreviousCount} and then one
 // {Flags, TlsData, ThreadId} per thread. An entry that was used comes back with Flags 2 and the
 // data the thread had before, which the loader then frees.
+// Flags is 1 when it is for the x86 DLLs of an x86 program, whose vectors have 32-bit entries.
 static NTSTATUS replace_tls(u64 buf, u32 len) {
     if (len < 16) return st::INFO_LENGTH_MISMATCH;
+    const bool x86 = g_wow && *gp<u32>(buf) & 1;
     u32 op = *gp<u32>(buf + 4);
     u32 count = std::min<u32>(*gp<u32>(buf + 8), (len - 16) / 24);
     u32 index = *gp<u32>(buf + 12);
     if (op > 1) return st::INVALID_PARAMETER;
+    const u64 entry = x86 ? 4 : 8;
+    auto get = [&](u64 at) { return x86 ? *gp<u32>(at) : *gp<u64>(at); };
+    auto put = [&](u64 at, u64 v) {
+        if (x86) *gp<u32>(at) = static_cast<u32>(v);
+        else *gp<u64>(at) = v;
+    };
     u32 used = 0;
     for (auto& th : live_threads()) {
         if (used == count) break;
-        u64 vec = th->teb ? *gp<u64>(th->teb + 0x58) : 0;  // ThreadLocalStoragePointer
+        if (!th->teb) continue;
+        const u64 place = x86 ? th->teb + kTeb32 + 0x2C : th->teb + 0x58;  // ThreadLocalStoragePointer
+        const u64 vec = get(place);
         if (!vec) continue;  // this thread never had TLS: it builds its own when it starts
         u64 e = buf + 16 + 24ull * used++;
         u64 fresh = *gp<u64>(e + 8);
         if (op == 0) {
-            *gp<u64>(e + 8) = gp<u64>(vec)[index];
-            gp<u64>(vec)[index] = fresh;
+            *gp<u64>(e + 8) = get(vec + entry * index);
+            put(vec + entry * index, fresh);
         } else {
-            std::memcpy(gp<void>(fresh), gp<void>(vec), 8ull * index);
-            *gp<u64>(th->teb + 0x58) = fresh;
+            std::memcpy(gp<void>(fresh), gp<void>(vec), entry * index);
+            put(place, fresh);
             // A thread's first vector is empty and lies in its TEB: nothing for the loader to free.
-            *gp<u64>(e + 8) = vec == th->teb + 0x58 ? 0 : vec;
+            *gp<u64>(e + 8) = vec == place ? 0 : vec;
         }
         *gp<u64>(e + 16) = th->tid;
         *gp<u32>(e) = 2;
@@ -428,6 +438,12 @@ NTSYS(NtSetInformationThread) {
         u32 i = *gp<u32>(c.arg(2));
         for (auto& t : live_threads()) {
             if (!t->teb || !AddressSpace::get().readable(t->teb, 0x1788)) continue;
+            if (g_wow) {  // only the x86 side gives slots away: the others are wow64.dll's, for good
+                u64 cells = t->teb + kTeb32 + 0xE10;
+                if (i >= 64) cells = *gp<u32>(t->teb + kTeb32 + 0xF94), cells -= cells ? 64 * 4 : 0;
+                if (cells) *gp<u32>(cells + u64(i) * 4) = 0;
+                continue;
+            }
             u64 cells = t->teb + 0x1480;  // TlsSlots; the rest in TlsExpansionSlots
             if (i >= 64) cells = *gp<u64>(t->teb + 0x1780), cells -= cells ? 64 * 8 : 0;
             if (cells) *gp<u64>(cells + u64(i) * 8) = 0;
