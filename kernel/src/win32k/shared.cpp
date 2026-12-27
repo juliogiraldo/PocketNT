@@ -198,6 +198,13 @@ NTSTATUS user_connect(u64 info, u32 size) {
     return st::SUCCESS;
 }
 
-void bind(u64 win32u_base) { bind_syscalls(win32u_base, "win32u.dll"); }
+void bind(u64 win32u_base) {
+    if (g_wow) {  // that is the x86 one. The system calls are wow64win.dll's, with the numbers of the other, which nobody loads.
+        NTSTATUS s;
+        auto sec = open_image_section(u"\\??\\C:\\Windows\\System32\\win32u.dll", s);
+        if (!sec || !nt_success(map_image(sec, win32u_base = 0))) return;
+    }
+    bind_syscalls(win32u_base, "win32u.dll");
+}
 
 }  // namespace pn::win32k

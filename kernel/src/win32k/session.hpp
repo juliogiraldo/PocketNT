@@ -37,7 +37,7 @@ void post_dispatch(u64 window);
 
 // In the gap between the kernel (--image-base) and the shared images (kSharedLow in image.cpp). Not further up: with 39 bits
 // of addresses, browsers need the whole of it for blocks of 64 GB.
-constexpr u64 kSessionBase = 0x1F80000000ull;
+constexpr u64 kSessionBase = 0x4F000000ull;
 constexpr u64 kSessionSize = 768ull << 20;
 inline bool in_session(u64 p) { return p >= kSessionBase && p < kSessionBase + kSessionSize; }
 

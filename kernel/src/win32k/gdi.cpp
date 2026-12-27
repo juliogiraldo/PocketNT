@@ -263,12 +263,15 @@ void gdi_connect() {
     std::lock_guard lk(t.mu);
     if (t.shared) return;
     u64 base = 0, size = kSharedSize;
-    if (!nt_success(AddressSpace::get().allocate(base, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE))) return;
+    VmPlacement where{};
+    if (g_wow) where.zero_bits = kLow2G;
+    if (!nt_success(AddressSpace::get().allocate(base, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE, where))) return;
     t.shared = base;
     make_stock_objects(t);
     for (u32 i = 0; i < 22; ++i) *gp<u64>(base + 0x1800b0 + 8 * i) = stock_object(i);  // GetStockObject's table
     *gp<u32>(base + 0x180094) = 1;              // the language pack: gdi32 shapes text itself (Uniscribe)
     *gp<u64>(process().peb + 0xF8) = base;      // PEB->GdiSharedHandleTable
+    if (g_wow) *gp<u32>(g_peb32 + 0x94) = static_cast<u32>(base);
     PN_INFO("[gdi] handle table at %llx", (unsigned long long)base);
 }
 
