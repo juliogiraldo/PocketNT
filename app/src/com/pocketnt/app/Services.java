@@ -27,7 +27,7 @@ final class Services {
 
     private static final Feature[] ALL = {
         new Feature("install", R.string.feature_install, R.string.feature_install_about, true, "msiserver", "VSS", "swprv"),
-        new Feature("packages", R.string.feature_packages, R.string.feature_packages_about, true, "AppXSvc", "ClipSVC", "InstallService", "LicenseManager"),
+        new Feature("packages", R.string.feature_packages, R.string.feature_packages_about, true, "AppXSvc", "ClipSVC", "LicenseManager"),
         new Feature("look", R.string.feature_look, R.string.feature_look_about, true, "Themes"),
         new Feature("health", R.string.feature_health, R.string.feature_health_about, true, "Winmgmt", "EventLog"),
         new Feature("devices", R.string.feature_devices, R.string.feature_devices_about, false, "fdPHost", "SSDPSRV"),
