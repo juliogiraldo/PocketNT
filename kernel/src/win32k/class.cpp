@@ -34,24 +34,24 @@ constexpr u64 extra = 0x58;
 
 }  // namespace
 
-Name read_name(u64 p) {
+Name read_name(u64 p, bool large) {
     Name n;
     if (!p) return n;
     if (p < 0x10000) {
         n.atom = static_cast<u16>(p);
         return n;
     }
-    u32 len = *gp<u32>(p) & 0xFFFF;  // UNICODE_STRING.Length, or the low half of LARGE_STRING.Length
+    const u32 len = large ? *gp<u32>(p) : *gp<u16>(p);
     u64 buf = *gp<u64>(p + 8);
     if (buf && buf < 0x10000) {
         n.atom = static_cast<u16>(buf);
         return n;
     }
-    bool ansi = (*gp<u32>(p + 4) & 0x80000000u) != 0;  // LARGE_STRING.bAnsi (a UNICODE_STRING's MaximumLength
-                                                       // is 16 bits, so this bit is the padding there)
+    // LARGE_STRING.bAnsi. A UNICODE_STRING has padding there, which wow64win.dll leaves as it was.
+    const bool ansi = large && *gp<u32>(p + 4) & 0x80000000u;
     if (!buf) return n;
     if (ansi) {
-        n.text = cp_to_utf16(g_config.acp, std::string(gp<char>(buf), *gp<u32>(p)));
+        n.text = cp_to_utf16(g_config.acp, std::string(gp<char>(buf), len));
     } else {
         n.text.assign(gp<char16_t>(buf), len / 2);
     }

@@ -505,8 +505,8 @@ Window* window_from_point(i32 x, i32 y, bool all) {
 NTSYS(NtUserCreateWindowEx) {
     W32Thread& t = w32(c);
     u32 exstyle = c.arg32(0) & 0x7FFFFFFF;  // the high bit: the caller is ANSI
-    Name cname = read_name(c.arg(1)), vname = read_name(c.arg(2));
-    Name title = read_name(c.arg(3));
+    Name cname = read_name(c.arg(1), true), vname = read_name(c.arg(2), true);
+    Name title = read_name(c.arg(3), true);
     u32 style = c.arg32(4);
     i32 x = static_cast<i32>(c.arg32(5)), y = static_cast<i32>(c.arg32(6));
     i32 cx = static_cast<i32>(c.arg32(7)), cy = static_cast<i32>(c.arg32(8));
@@ -1300,7 +1300,7 @@ NTSYS(NtUserSetParent) {
 NTSYS(NtUserDefSetText) {
     Window* w = window(c.arg(0));
     if (!w) return 0;
-    Name n = read_name(c.arg(1));
+    Name n = read_name(c.arg(1), true);
     set_window_text(w, n.text);
     if (w->visible()) shell_event(kShellRedraw, w);
     if (!w->child() && really_visible(w)) {

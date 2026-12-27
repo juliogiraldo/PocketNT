@@ -392,7 +392,9 @@ static void on_fault(int sig, siginfo_t* si, void* ucv) {
         case SIGBUS: {
             if (sig == SIGSEGV && AddressSpace::get().clear_guard(addr)) {
                 rec.ExceptionCode = st::GUARD_PAGE_VIOLATION;
-            } else if (sig == SIGBUS && code == BUS_ADRALN) {
+            } else if (sig == SIGBUS && code == BUS_ADRALN && !(g_wow && !AddressSpace::get().readable(addr, 1))) {
+                // Where there is no memory, it is that which counts: xtajit.dll does such an access again, in parts, and a fault of
+                // its own would end the program.
                 rec.ExceptionCode = st::DATATYPE_MISALIGNMENT;
             } else {
                 rec.ExceptionCode = st::ACCESS_VIOLATION;

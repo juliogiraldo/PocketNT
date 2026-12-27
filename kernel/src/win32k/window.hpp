@@ -20,12 +20,12 @@ NTSTATUS atom_add(AtomTable& t, const std::u16string& name, u16& out);
 NTSTATUS atom_find(AtomTable& t, const std::u16string& name, u16& out);
 bool atom_name(AtomTable& t, u16 atom, std::u16string& out);
 
-// A class or window name argument: an atom, or a UNICODE_STRING / LARGE_STRING.
+// A class or window name argument: an atom, or a UNICODE_STRING, or a LARGE_STRING where the system call takes one.
 struct Name {
     u16 atom = 0;
     std::u16string text;
 };
-Name read_name(u64 p);
+Name read_name(u64 p, bool large = false);
 
 // ---- classes (class.cpp) ------------------------------------------------------------------
 
