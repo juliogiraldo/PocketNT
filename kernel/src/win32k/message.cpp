@@ -190,7 +190,25 @@ static void sync_cti(Call& c, Queue& q) {
     *gp<u32>(q.cti + cti::fsWakeBits) = queue_bits(q) | (q.timers.empty() ? 0 : QS_TIMER);
 }
 
+// The table that RtlRetrieveNtUserPfn of the x86 ntdll gives, which cannot be called from here. It is a constant of that DLL,
+// with 64-bit entries in the order of the other's: 1, 4 and 5 are NtdllDefWindowProc and 10 is NtdllDialogWndProc, both exported.
+static u64 x86_pfns(const char* suffix) {
+    const u64 base = g_ntdll32.base, def = pe_export(base, (std::string("NtdllDefWindowProc_") + suffix).c_str()),
+              dialog = pe_export(base, (std::string("NtdllDialogWndProc_") + suffix).c_str());
+    const u32 size = *gp<u32>(base + *gp<u32>(base + 0x3C) + 0x50);
+    for (u64 page = base; def && dialog && page < base + size; page += kPage) {
+        if (!AddressSpace::get().readable(page, 2 * kPage)) continue;
+        for (u64 t = page; t < page + kPage; t += 8) {
+            const u64* e = gp<u64>(t);
+            if (e[1] == def && e[4] == def && e[5] == def && e[10] == dialog) return t;
+        }
+    }
+    PN_INFO("[win32k] the x86 ntdll.dll has no client procedures (%s)", suffix);
+    return 0;
+}
+
 u64 client_pfn(Call& c, int index, bool ansi) {
+    if (g_wow && !g_pfn_w) g_pfn_a = x86_pfns("A"), g_pfn_w = x86_pfns("W");
     if (!g_pfn_w) {
         u64 ntdll = g_ntdll.base;
         u64 fn = pe_export(ntdll, "RtlRetrieveNtUserPfn");

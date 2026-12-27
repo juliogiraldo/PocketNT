@@ -403,6 +403,20 @@ NTSYS(NtWaitForMultipleObjects) {
     return wait_objects(c, v, c.arg32(2) == 0, c.flag(3), c.arg(4));
 }
 
+// wow64.dll's: the same with 32-bit handles.
+NTSYS(NtWaitForMultipleObjects32) {
+    u32 n = c.arg32(0);
+    if (!n || n > 64) return st::INVALID_PARAMETER;
+    std::vector<std::shared_ptr<Object>> v;
+    for (u32 i = 0; i < n; ++i) {
+        NTSTATUS s;
+        auto o = wait_object(static_cast<u64>(static_cast<int64_t>(gp<i32>(c.arg(1))[i])), s);
+        if (!o) return s;
+        v.push_back(o);
+    }
+    return wait_objects(c, v, c.arg32(2) == 0, c.flag(3), c.arg(4));
+}
+
 NTSYS(NtSignalAndWaitForSingleObject) {
     auto sig = handles().get(c.arg(0));
     if (!sig) return st::INVALID_HANDLE;
