@@ -740,6 +740,8 @@ static void fix_service(RegNode& n) {
             set_dword(n, u"Type", 0x20);  // SERVICE_WIN32_SHARE_PROCESS
             break;                        // the values moved
         }
+    // It waits five minutes for a sign-in that nobody tells it of, and then ends its process: that is to be its own.
+    if (upcase(n.name) == u"USERMANAGER") set_dword(n, u"Type", 0x10);  // SERVICE_WIN32_OWN_PROCESS
     if (upcase(n.name) == u"LSM") {
         set_dword(n, u"DelayedAutostart", 1);
         std::erase_if(n.values, [](auto& v) { return upcase(v.name) == u"GROUP"; });  // one in a group cannot be delayed
@@ -755,9 +757,11 @@ static void fix_service(RegNode& n) {
         else if (name == u"TYPE" && v.data.size() >= 4) std::memcpy(&type, v.data.data(), 4);
     }
     if (!start || start->data.size() < 4) return;
-    // The kernel does the work of these drivers itself; the service manager cannot see them run.
+    // The kernel does the work of these drivers itself; the service manager cannot see them run. The infrastructure of
+    // background tasks ends with an error as it starts; accounts, which Edge asks for to sign in, do without.
     static const std::unordered_set<std::u16string> built_in = {u"NSI", u"AFD", u"TDX", u"TCPIP", u"NETBT", u"NETBIOS", u"BFE",
                                                                 u"MUP", u"RDBSS", u"NSIPROXY", u"NPFS", u"KSECDD", u"CNG", u"HTTP",
+                                                                u"BROKERINFRASTRUCTURE",
                                                                 u"SYSTEMEVENTSBROKER"};  // disabled below; the task scheduler does without
     for (auto& v : n.values) {
         if (upcase(v.name) != u"DEPENDONSERVICE") continue;
