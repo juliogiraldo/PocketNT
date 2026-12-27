@@ -35,8 +35,8 @@ void post_dispatch(u64 window);
 
 // ---- shared memory ------------------------------------------------------------------------
 
-// In the gap between the kernel (--image-base) and the shared images (kSharedLow in image.cpp). Not further up: with 39 bits
-// of addresses, browsers need the whole of it for blocks of 64 GB.
+// Below 2 GB, where the user32 and gdi32 of x86 programs can see it: what they read in it are pointers of theirs. Nor would it
+// do far up: with 39 bits of addresses, browsers need the whole of that for blocks of 64 GB.
 constexpr u64 kSessionBase = 0x4F000000ull;
 constexpr u64 kSessionSize = 768ull << 20;
 inline bool in_session(u64 p) { return p >= kSessionBase && p < kSessionBase + kSessionSize; }

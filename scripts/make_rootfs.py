@@ -58,7 +58,7 @@ explorer.exe notepad.exe regedit.exe WindowsShell.Manifest System32/en-US System
 # the sounds, the colour profiles.
 # Extracted on their own, so that a stage made before they were wanted gets them too.
 LATER = """Microsoft.NET/FrameworkArm64 Microsoft.NET/assembly/GAC_MSIL Microsoft.NET/assembly/GAC_Arm64
-assembly/GAC_MSIL assembly/GAC_Arm64 assembly/GAC_64 System32/WindowsPowerShell System32/wbem Media System32/spool/drivers/color""".split()
+assembly/GAC_MSIL assembly/GAC_Arm64 assembly/GAC_64 System32/WindowsPowerShell System32/wbem Media System32/spool/drivers/color SysWOW64""".split()
 
 EDGE = "Program Files (x86)/Microsoft/Edge"
 MENU = "ProgramData/Microsoft/Windows/Start Menu"
@@ -77,6 +77,11 @@ OVERRIDES = {
 MUI_OVERRIDES = {
     "comctl32.dll.mui": "/Windows/WinSxS/arm64_microsoft.windows.c..-controls.resources_6595b64144ccf1df_6.0.*_{lang}_*/comctl32.dll.mui",
 }
+
+
+# The same for x86 programs, in SysWOW64.
+X86_OVERRIDES = {name: pattern.replace("/arm64_", "/x86_") for name, pattern in OVERRIDES.items()}
+X86_MUI_OVERRIDES = {name: pattern.replace("/arm64_", "/x86_") for name, pattern in MUI_OVERRIDES.items()}
 
 
 def run(cmd):
@@ -247,6 +252,10 @@ def main():
     wanted = [(name, name, pattern) for name, pattern in OVERRIDES.items()]
     wanted += [(name, os.path.join(lang, name), pattern.format(lang=lang.lower()))
                for lang in languages for name, pattern in MUI_OVERRIDES.items()]
+    if not a.small:
+        wanted += [(name, os.path.join("x86", name), pattern) for name, pattern in X86_OVERRIDES.items()]
+        wanted += [(name, os.path.join("x86", lang, name), pattern.format(lang=lang.lower()))
+                   for lang in languages for name, pattern in X86_MUI_OVERRIDES.items()]
     for name, target, pattern in wanted:
         target = os.path.join(over_dir, target)
         if os.path.exists(target):
@@ -272,6 +281,7 @@ def main():
     want = ["ntdll.dll", "apisetschema.dll", "kernel32.dll", "kernelbase.dll"] + PROGRAMS + DYNAMIC if a.small else []
     if not a.small:
         copy_tree(os.path.join(stage, "Windows"), os.path.join(a.out, "Windows"))
+        copy_tree(os.path.join(over_dir, "x86"), os.path.join(a.out, "Windows", "SysWOW64"))
         # WPF looks for the lists of fonts that make up its own in this directory on every 64-bit Windows.
         net = os.path.join(a.out, "Windows", "Microsoft.NET")
         lists = os.path.join(net, "Framework64", "v4.0.30319", "WPF")
