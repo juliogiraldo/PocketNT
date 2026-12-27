@@ -21,7 +21,7 @@ The first public version. A phone is all it takes to get to a Windows desktop an
 | Graphics | Direct3D 11 on the phone's GPU, Direct2D, DirectWrite; Direct3D 9 and 12 on the processor |
 | Frameworks | .NET Framework, PowerShell, MSI installers, sound, Microsoft Edge |
 | Phone | Setup that downloads Windows, touch and keyboard, programs as Android windows, the phone's files as a drive |
-| Languages | English and Simplified Chinese, for Windows and for the app. All tests pass with both |
+| Languages | English and Simplified Chinese, for Windows and for the app. All tests pass with both. The app is also in Spanish |
 
 ## 0.1.1 (done)
 

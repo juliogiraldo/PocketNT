@@ -61,7 +61,7 @@ know Unicode need the Windows of their language.
 Microsoft has each version in 38 languages, one file each. PocketNT's kernel has the code pages and fonts for all of
 them. For the app to offer one, it takes a line in `WindowsImage.java` and a pass of all tests.
 
-The app itself follows the phone's language: English, or Simplified Chinese. Its texts are in `app/res/values/strings.xml`; a
+The app itself follows the phone's language: English, Simplified Chinese or Spanish. Its texts are in `app/res/values/strings.xml`; a
 translation is a copy of that file and a line in `app/res/xml/locales_config.xml`.
 
 ## Other images, for development

@@ -24,8 +24,8 @@ Never commit files of Windows or of other people's programs, not even for a test
 
 - 64-bit only: ARM64 programs, and x64 ones with the translator that comes with Windows. 32-bit programs are not a goal.
 - One version of Windows at a time, which is [tested as a whole](docs/windows-image.md).
-- Code, comments and documents are in English. The app's texts are also in Simplified Chinese; if you change one and do not
-  speak the other language, say so in the pull request.
+- Code, comments and documents are in English. The app's texts are also in Simplified Chinese and in Spanish. If you change
+  one and do not speak the other languages, say so in the pull request. A new text can wait for its Spanish.
 
 ## Building and testing
 

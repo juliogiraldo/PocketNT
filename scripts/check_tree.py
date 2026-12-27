@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks what needs no build: nothing of Windows is in the repository, and the app's translations are complete."""
+"""Checks what needs no build: nothing of Windows is in the repository, and the app's translations fit its texts."""
 import pathlib
 import re
 import subprocess
@@ -37,9 +37,11 @@ def strings(folder):
 
 english, chinese = strings("values"), strings("values-b+zh+Hans")
 bad += [f"app/res: {n} has no Chinese text" for n in sorted(english.keys() - chinese.keys())]
-bad += [f"app/res: {n} is in Chinese only" for n in sorted(chinese.keys() - english.keys())]
-bad += [f"app/res: {n} has {chinese[n]} in Chinese, {english[n]} in English"
-        for n in sorted(english.keys() & chinese.keys()) if english[n] != chinese[n]]
+# Android shows the English text where another language has none, so a new text need not wait for all of them.
+for language, texts in ("Chinese", chinese), ("Spanish", strings("values-es")):
+    bad += [f"app/res: {n} is in {language} only" for n in sorted(texts.keys() - english.keys())]
+    bad += [f"app/res: {n} has {texts[n]} in {language}, {english[n]} in English"
+            for n in sorted(english.keys() & texts.keys()) if english[n] != texts[n]]
 print("\n".join(bad))
 print(f"[tree] {len(english)} texts, {len(bad)} problems")
 sys.exit(bool(bad))
