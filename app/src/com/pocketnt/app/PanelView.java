@@ -38,7 +38,7 @@ import java.util.function.IntUnaryOperator;
  * A tap clicks. A finger that moves scrolls, or drags where there is something to take hold of, such
  * as a title bar, which the host tells; after a long press it always drags, and a long press alone is
  * the right button. Two fingers scroll, and zoom. A mouse, a pen and a keyboard work as on a PC. Text
- * an input method is still composing is drawn at the caret.
+ * an input method is still composing is drawn at the caret; where no caret is known, Windows gets it as it comes.
  */
 final class PanelView extends View {
     private Link link;
@@ -51,6 +51,7 @@ final class PanelView extends View {
     private volatile Bitmap shown;
     private final Rect caret = new Rect(), caretWindow = new Rect();
     private String composing = "";
+    private String typed;  // how much of it Windows has already, null where it is drawn here
     private float unit = 1;  // how many of Windows' pixels one at 96 DPI is
     private final CursorArt cursorArt = new CursorArt();
 
@@ -107,9 +108,52 @@ final class PanelView extends View {
         return insets;
     }
 
-    private void setComposing(String s) {
+    /** A program that does not show where its caret is would seem to get nothing until the input method is done. */
+    private void compose(String s) {
+        if (typed == null && caret.isEmpty() && !s.isEmpty()) typed = "";
+        if (typed != null) retype(s);
         composing = s;
+        if (s.isEmpty()) typed = null;
         invalidate();
+    }
+
+    /** The input method is done, and this is what came of it. */
+    private void composed(String s) {
+        if (typed != null) retype(s);
+        else type(s);
+        composing = "";
+        typed = null;
+        invalidate();
+    }
+
+    /** Makes s of what Windows has. */
+    private void retype(String s) {
+        int same = 0;
+        while (same < typed.length() && same < s.length() && typed.charAt(same) == s.charAt(same)) same++;
+        if (same > 0 && Character.isHighSurrogate(typed.charAt(same - 1))) same--;
+        for (int i = typed.codePointCount(same, typed.length()); i > 0; i--) link.press(8);
+        if (same < s.length()) type(s.substring(same));
+        typed = s;
+    }
+
+    private void type(String s) {
+        // Return arrives as "\n" from some keyboards; Windows edits want a key press.
+        if (latched != 0 && s.length() == 1 && typeKey(s.charAt(0))) return;
+        String[] lines = s.split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            if (!lines[i].isEmpty()) link.text(lines[i]);
+            if (i < lines.length - 1) link.press(13);
+        }
+    }
+
+    /** What is being composed belongs where the input is before the touch, which may give it to something else. */
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent e) {
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN && !composing.isEmpty() && link != null) {
+            composed(composing);
+            getContext().getSystemService(InputMethodManager.class).restartInput(this);
+        }
+        return super.dispatchTouchEvent(e);
     }
 
     @Override
@@ -120,7 +164,7 @@ final class PanelView extends View {
         synchronized (b) {
             canvas.drawBitmap(b, null, dst, paint);
         }
-        if (!composing.isEmpty()) drawComposing(canvas, scale);
+        if (!composing.isEmpty() && typed == null) drawComposing(canvas, scale);
         if (mouseMode && !hardwarePointer) drawCursor(canvas);
     }
 
@@ -1177,36 +1221,23 @@ final class PanelView extends View {
                 | EditorInfo.IME_ACTION_NONE;
         return new BaseInputConnection(this, false) {
             // What the keyboard composes (pinyin, word suggestions) is drawn at the caret
-            // and sent once the keyboard commits it.
+            // and sent once the keyboard commits it; without a caret it is sent at once.
             @Override
             public boolean setComposingText(CharSequence text, int newCursorPosition) {
-                setComposing(text.toString());
+                compose(text.toString());
                 return true;
             }
 
             @Override
             public boolean finishComposingText() {
-                String s = composing;
-                setComposing("");
-                if (!s.isEmpty()) send(s);
+                if (!composing.isEmpty()) composed(composing);
                 return true;
             }
 
             @Override
             public boolean commitText(CharSequence text, int newCursorPosition) {
-                setComposing("");
-                send(text.toString());
+                composed(text.toString());
                 return true;
-            }
-
-            private void send(String s) {
-                // Return arrives as "\n" from some keyboards; Windows edits want a key press.
-                if (latched != 0 && s.length() == 1 && typeKey(s.charAt(0))) return;
-                String[] lines = s.split("\n", -1);
-                for (int i = 0; i < lines.length; i++) {
-                    if (!lines[i].isEmpty()) link.text(lines[i]);
-                    if (i < lines.length - 1) link.press(13);
-                }
             }
 
             @Override
