@@ -44,6 +44,7 @@ struct Request {
     std::shared_ptr<Event> event;
     std::shared_ptr<Object> port;
     u64 port_key = 0, apc = 0, context = 0, iosb = 0, buffer = 0;
+    bool narrow = false;  // iosb is an x86 program's own, {status, information} of 4 bytes each
     u32 length = 0;
     bool extended = false;
     bool done = false;
@@ -173,7 +174,8 @@ u32 write_changes(const Watch& w, const Request& r, const std::vector<Change>& c
 void finish(Request& r, NTSTATUS s, u64 info) {  // wait_mutex not held
     auto f = r.file.lock();
     std::lock_guard lk(wait_mutex());
-    if (r.iosb) put_iosb(r.iosb, s, info);
+    if (r.iosb && r.narrow) *gp<u32>(r.iosb + 4) = static_cast<u32>(info), *gp<u32>(r.iosb) = s;
+    else if (r.iosb) put_iosb(r.iosb, s, info);
     if (r.event) r.event->set(true);
     if (f) f->io_done = true;
     if (r.apc) {
@@ -271,6 +273,10 @@ NTSTATUS notify_change(Call& c, bool extended) {
             r->port_key = f->port_key;
             if (r->event) r->event->set(false);
             f->io_done = false;
+        }
+        if (g_wow && r->iosb && !f->synchronous()) {  // as in afd.cpp's submit()
+            r->iosb = *gp<u32>(r->iosb);
+            r->narrow = true;
         }
         w->requests.push_back(r);
         wake_notify();

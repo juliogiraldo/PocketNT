@@ -85,6 +85,7 @@ struct Request {
     std::shared_ptr<Event> event;
     std::weak_ptr<Thread> thread;
     u64 apc = 0, apc_ctx = 0, iosb = 0;
+    bool narrow = false;  // iosb is an x86 program's own, {status, information} of 4 bytes each
     short events = 0;  // for ep's socket
     std::vector<std::pair<std::shared_ptr<Endpoint>, short>> others;  // AFD_POLL's
     bool timed = false;
@@ -199,7 +200,8 @@ void finish(Request& r, NTSTATUS s, u64 info) {  // net_mutex may be held, wait_
     auto f = r.file.lock();
     std::lock_guard lk(wait_mutex());
     if (r.iosb) {
-        *gp<u64>(r.iosb + 8) = info;
+        if (r.narrow) *gp<u32>(r.iosb + 4) = static_cast<u32>(info);
+        else *gp<u64>(r.iosb + 8) = info;
         std::atomic_thread_fence(std::memory_order_release);
         *gp<u32>(r.iosb) = s;
     }
@@ -421,6 +423,11 @@ NTSTATUS submit(const Io& io, const std::shared_ptr<Request>& r, bool may_wait) 
             return s;
         }
         if (!may_wait) return S_NOT_READY;
+        if (g_wow && r->iosb && !io.f->synchronous()) {
+            // The block is wow64.dll's, on a stack it is about to leave. It has the address of the program's in it.
+            r->iosb = *gp<u32>(r->iosb);
+            r->narrow = true;
+        }
         n.requests.push_back(r);
         start_net();
     }
@@ -527,15 +534,17 @@ NTSTATUS receive(const Io& io, Receive rx, bool may_wait) {
             } else {
                 continue;
             }
-            if (used + 16 + n > room) {
+            const u32 word = g_wow ? 4 : 8, head = word + 8;  // of an x86 program SIZE_T has 4 bytes
+            if (used + head + n > room) {
                 s = S_BUFFER_OVERFLOW;
                 break;
             }
             u64 at = rx.control + used;
-            *gp<u64>(at) = 16 + n;
-            *gp<u32>(at + 8) = level, *gp<u32>(at + 12) = 19;
-            std::memcpy(gp<void>(at + 16), data, n);
-            used = std::min((used + 16 + n + 7) & ~7u, room);
+            if (g_wow) *gp<u32>(at) = head + n;
+            else *gp<u64>(at) = head + n;
+            *gp<u32>(at + word) = level, *gp<u32>(at + word + 4) = 19;
+            std::memcpy(gp<void>(at + head), data, n);
+            used = std::min((used + head + n + word - 1) & ~(word - 1), room);
         }
         if (rx.control_len) *gp<u32>(rx.control_len) = used;
         if (rx.flags_out) *gp<u32>(rx.flags_out) = s == S_BUFFER_OVERFLOW ? 0x100 : 0;  // MSG_TRUNC
@@ -846,16 +855,18 @@ NTSTATUS transport_ioctl(const Io& io, Endpoint& ep, u64 in, u32 in_len, u64 out
             return done(io, st::SUCCESS, address_out(a, out, out_len));
         }
         case 0xC8000019: {  // SIO_ADDRESS_LIST_SORT {int count; {sockaddr_in6*; int length}[]}: the best to connect to first
-            if (data_len < 8) return st::INVALID_PARAMETER;
             struct Entry {
                 u64 address, length;
             };
+            const u32 head = g_wow ? 4 : 8, size = g_wow ? 8 : sizeof(Entry);
+            if (data_len < head) return st::INVALID_PARAMETER;
             const u64 count = *gp<u32>(data);
-            if (count > (data_len - 8) / sizeof(Entry)) return st::INVALID_PARAMETER;
-            if (out_len < 8 + count * sizeof(Entry)) return st::BUFFER_TOO_SMALL;
+            if (count > (data_len - head) / size) return st::INVALID_PARAMETER;
+            if (out_len < head + count * size) return st::BUFFER_TOO_SMALL;
             std::vector<std::pair<int, Entry>> all;
             for (u64 i = 0; i < count; ++i) {
-                const Entry e = *gp<Entry>(data + 8 + i * sizeof(Entry));
+                const u64 at = data + head + i * size;
+                const Entry e = g_wow ? Entry{*gp<u32>(at), *gp<u32>(at + 4)} : *gp<Entry>(at);
                 sockaddr_storage a;
                 socklen_t len;
                 if (static_cast<u32>(e.length) < 16 || !address_in(e.address, a, len)) return st::INVALID_PARAMETER;
@@ -863,8 +874,13 @@ NTSTATUS transport_ioctl(const Io& io, Endpoint& ep, u64 in, u32 in_len, u64 out
             }
             std::stable_sort(all.begin(), all.end(), [](auto& x, auto& y) { return x.first > y.first; });
             *gp<u32>(out) = static_cast<u32>(count);
-            for (u64 i = 0; i < count; ++i) *gp<Entry>(out + 8 + i * sizeof(Entry)) = all[i].second;
-            return done(io, st::SUCCESS, 8 + count * sizeof(Entry));
+            for (u64 i = 0; i < count; ++i) {
+                const u64 at = out + head + i * size;
+                const Entry& e = all[i].second;
+                if (g_wow) *gp<u32>(at) = static_cast<u32>(e.address), *gp<u32>(at + 4) = static_cast<u32>(e.length);
+                else *gp<Entry>(at) = e;
+            }
+            return done(io, st::SUCCESS, head + count * size);
         }
         case 0x4004747B: {  // SIO_IDEAL_SEND_BACKLOG_QUERY
             if (out_len < 4) return st::BUFFER_TOO_SMALL;
@@ -886,6 +902,7 @@ NTSTATUS poll_request(const Io& io, u64 in, u32 in_len, u64 out, u32 out_len) {
     if (in_len < 16) return st::INVALID_PARAMETER;
     u32 n = *gp<u32>(in + 8);
     if (in_len < 16 + 16ull * n || out_len < 16) return st::INVALID_PARAMETER;
+    const u32 word = g_wow ? 4 : 8, size = word + 8;  // of what comes back: the handle of an x86 program has 4 bytes
     struct Item {
         u64 handle;
         u32 want;
@@ -909,26 +926,87 @@ NTSTATUS poll_request(const Io& io, u64 in, u32 in_len, u64 out, u32 out_len) {
         r->deadline = Clock::now() + std::chrono::nanoseconds(std::min<int64_t>(rel, 864000000000ll * 365) * 100);
         if (rel == 0) r->deadline = Clock::now();
     }
-    r->attempt = [items, out, out_len, deadline = r->deadline, timed = r->timed](NTSTATUS& s, u64& info, NTSTATUS end) {
+    r->attempt = [items, out, out_len, word, size, deadline = r->deadline, timed = r->timed](NTSTATUS& s, u64& info, NTSTATUS end) {
         u32 got = 0;
         if (end != S_CANCELLED)
             for (auto& i : items) {
                 NTSTATUS es;
                 u32 ev = current_events(*i.ep, i.want, es);
-                if (!ev || out_len < 16 + 16ull * (got + 1)) continue;
-                u64 e = out + 16 + 16ull * got++;
-                *gp<u64>(e) = i.handle;
-                *gp<u32>(e + 8) = ev;
-                *gp<u32>(e + 12) = es;
+                if (!ev || out_len < 16 + static_cast<u64>(size) * (got + 1)) continue;
+                u64 e = out + 16 + static_cast<u64>(size) * got++;
+                std::memcpy(gp<void>(e), &i.handle, word);
+                *gp<u32>(e + word) = ev;
+                *gp<u32>(e + word + 4) = es;
             }
         if (!got && !end && !(timed && Clock::now() >= deadline)) return false;
         *gp<u32>(out + 8) = got;
-        info = 16 + 16ull * got;
+        info = 16 + static_cast<u64>(size) * got;
         s = end == S_CANCELLED ? end : got ? st::SUCCESS : st::TIMEOUT;
         return true;
     };
     return submit(io, r, true);
 }
+
+// What an x86 program asks for. wow64.dll hands it over as it is, its pointers and handles of 4 bytes; here it becomes what a
+// program of 64 bits would have sent. Lives as long as the call.
+class Widened {
+  public:
+    Widened(u32 op, u64& in, u32& in_len) {
+        if (g_wow && in) widen(op, in, in_len);
+    }
+
+  private:
+    void widen(u32 op, u64& in, u32& in_len) {
+        switch (op) {
+            case 1: return fields("4PP", 12, in, in_len);
+            case 4: return fields("44P", 12, in, in_len);
+            case 32: return fields("4P444", 20, in, in_len);
+            case 5: case 7: return buffers("P444", 16, in, in_len);
+            case 6: return buffers("P444PP", 24, in, in_len);
+            case 51: return buffers("P444PPPPP", 36, in, in_len);
+            case 8: return buffers("P44PPP4P4P4P4P", 56, in, in_len);
+            case 52: return buffers("P444P4P4", 32, in, in_len);
+            case 33: return fields("P4", 8, in, in_len);
+            case 47: return fields("4444PP", 24, in, in_len);
+            case 9: {  // {timeout, count, unique, {handle, events, status}[]}
+                std::string kinds = "4444";
+                const u64 n = in_len < 16 ? 0 : *gp<u32>(in + 8);
+                if (n > in_len / 12) return refuse(in_len);
+                for (u64 i = 0; i < n; ++i) kinds += "P44";
+                return fields(kinds.c_str(), static_cast<u32>(16 + 12 * n), in, in_len);
+            }
+            default: return;
+        }
+    }
+    static void refuse(u32& in_len) { in_len = 0; }  // too short for afd_ioctl() as well
+    // 'P': a pointer, a handle or a SIZE_T; '4': a number. `size` is what they take here; an address may follow.
+    void fields(const char* kinds, u32 size, u64& in, u32& in_len) {
+        if (in_len < size) return refuse(in_len);
+        const u8* from = gp<u8>(in);
+        for (const char* k = kinds; *k; ++k, from += 4) {
+            if (*k == 'P') data_.resize(align_up(data_.size(), 8));
+            data_.insert(data_.end(), from, from + 4);
+            if (*k == 'P') data_.resize(data_.size() + 4);
+        }
+        data_.resize(align_up(data_.size(), 8));
+        data_.insert(data_.end(), from, static_cast<const u8*>(gp<u8>(in) + in_len));
+        in = reinterpret_cast<u64>(data_.data());
+        in_len = static_cast<u32>(data_.size());
+    }
+    void buffers(const char* kinds, u32 size, u64& in, u32& in_len) {
+        fields(kinds, size, in, in_len);
+        if (!in_len) return;
+        const u64 array = *gp<u64>(in);
+        const u32 n = std::min<u32>(*gp<u32>(in + 8), IOV_MAX);
+        for (u32 i = 0; i < n; ++i) {
+            array_.push_back(*gp<u32>(array + 8ull * i));
+            array_.push_back(*gp<u32>(array + 8ull * i + 4));
+        }
+        *gp<u64>(in) = reinterpret_cast<u64>(array_.data());
+    }
+    std::vector<u8> data_;
+    std::vector<u64> array_;
+};
 
 }  // namespace
 
@@ -1020,6 +1098,7 @@ NTSTATUS afd_ioctl(Call& c, const std::shared_ptr<File>& f, u64 event, u64 apc, 
     auto ep = f->sock;
     u32 op = (code >> 2) & 0x3FF;
     if ((code >> 12) != 0x12) return st::INVALID_DEVICE_REQUEST;
+    const Widened widened(op, in, in_len);
     bool needs_socket = op != 1 && op != 9 && op != 49;
     if (needs_socket && ep->fd < 0) return st::INVALID_PARAMETER;
     switch (op) {
@@ -1224,9 +1303,9 @@ NTSTATUS afd_ioctl(Call& c, const std::shared_ptr<File>& f, u64 event, u64 apc, 
             return done(io, st::SUCCESS, 8);
         }
         case 13:  // AFD_QUERY_HANDLES -> {address, connection}: handles to a TDI transport, which there is not
-            if (out_len < 16) return st::BUFFER_TOO_SMALL;
-            std::memset(gp<void>(out), 0, 16);
-            return done(io, st::SUCCESS, 16);
+            if (out_len < (g_wow ? 8 : 16)) return st::BUFFER_TOO_SMALL;
+            std::memset(gp<void>(out), 0, g_wow ? 8 : 16);
+            return done(io, st::SUCCESS, g_wow ? 8 : 16);
         case 14: {  // AFD_SET_INFORMATION {ULONG Type; pad; value}
             u32 type = *gp<u32>(in);
             if (type == 2) ep->nonblocking = gp<u8>(in + 8)[0] != 0;
