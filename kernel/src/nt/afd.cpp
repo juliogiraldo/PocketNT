@@ -36,6 +36,7 @@
 #include "../vm.hpp"
 #include "alpc.hpp"
 #include "nsi.hpp"
+#include "widen.hpp"
 
 namespace pn {
 
@@ -947,55 +948,38 @@ NTSTATUS poll_request(const Io& io, u64 in, u32 in_len, u64 out, u32 out_len) {
     return submit(io, r, true);
 }
 
-// What an x86 program asks for. wow64.dll hands it over as it is, its pointers and handles of 4 bytes; here it becomes what a
-// program of 64 bits would have sent. Lives as long as the call.
-class Widened {
+// What an x86 program asks for, as one of 64 bits would. Lives as long as the call.
+class WideRequest {
   public:
-    Widened(u32 op, u64& in, u32& in_len) {
-        if (g_wow && in) widen(op, in, in_len);
+    WideRequest(u32 op, u64& in, u32& in_len) {
+        if (g_wow && in && !widen(op, in, in_len)) in_len = 0;  // too short for afd_ioctl() as well
     }
 
   private:
-    void widen(u32 op, u64& in, u32& in_len) {
+    bool widen(u32 op, u64& in, u32& in_len) {
         switch (op) {
-            case 1: return fields("4PP", 12, in, in_len);
-            case 4: return fields("44P", 12, in, in_len);
-            case 32: return fields("4P444", 20, in, in_len);
-            case 5: case 7: return buffers("P444", 16, in, in_len);
-            case 6: return buffers("P444PP", 24, in, in_len);
-            case 51: return buffers("P444PPPPP", 36, in, in_len);
-            case 8: return buffers("P44PPP4P4P4P4P", 56, in, in_len);
-            case 52: return buffers("P444P4P4", 32, in, in_len);
-            case 33: return fields("P4", 8, in, in_len);
-            case 47: return fields("4444PP", 24, in, in_len);
+            case 1: return request_.fields("4PP", in, in_len);
+            case 4: return request_.fields("44P", in, in_len);
+            case 32: return request_.fields("4P444", in, in_len);
+            case 5: case 7: return buffers("P444", in, in_len);
+            case 6: return buffers("P444PP", in, in_len);
+            case 51: return buffers("P444PPPPP", in, in_len);
+            case 8: return buffers("P44PPP4P4P4P4P", in, in_len);
+            case 52: return buffers("P444P4P4", in, in_len);
+            case 33: return request_.fields("P4", in, in_len);
+            case 47: return request_.fields("4444PP", in, in_len);
             case 9: {  // {timeout, count, unique, {handle, events, status}[]}
                 std::string kinds = "4444";
                 const u64 n = in_len < 16 ? 0 : *gp<u32>(in + 8);
-                if (n > in_len / 12) return refuse(in_len);
+                if (n > in_len / 12) return false;
                 for (u64 i = 0; i < n; ++i) kinds += "P44";
-                return fields(kinds.c_str(), static_cast<u32>(16 + 12 * n), in, in_len);
+                return request_.fields(kinds.c_str(), in, in_len);
             }
-            default: return;
+            default: return true;
         }
     }
-    static void refuse(u32& in_len) { in_len = 0; }  // too short for afd_ioctl() as well
-    // 'P': a pointer, a handle or a SIZE_T; '4': a number. `size` is what they take here; an address may follow.
-    void fields(const char* kinds, u32 size, u64& in, u32& in_len) {
-        if (in_len < size) return refuse(in_len);
-        const u8* from = gp<u8>(in);
-        for (const char* k = kinds; *k; ++k, from += 4) {
-            if (*k == 'P') data_.resize(align_up(data_.size(), 8));
-            data_.insert(data_.end(), from, from + 4);
-            if (*k == 'P') data_.resize(data_.size() + 4);
-        }
-        data_.resize(align_up(data_.size(), 8));
-        data_.insert(data_.end(), from, static_cast<const u8*>(gp<u8>(in) + in_len));
-        in = reinterpret_cast<u64>(data_.data());
-        in_len = static_cast<u32>(data_.size());
-    }
-    void buffers(const char* kinds, u32 size, u64& in, u32& in_len) {
-        fields(kinds, size, in, in_len);
-        if (!in_len) return;
+    bool buffers(const char* kinds, u64& in, u32& in_len) {
+        if (!request_.fields(kinds, in, in_len)) return false;
         const u64 array = *gp<u64>(in);
         const u32 n = std::min<u32>(*gp<u32>(in + 8), IOV_MAX);
         for (u32 i = 0; i < n; ++i) {
@@ -1003,8 +987,9 @@ class Widened {
             array_.push_back(*gp<u32>(array + 8ull * i + 4));
         }
         *gp<u64>(in) = reinterpret_cast<u64>(array_.data());
+        return true;
     }
-    std::vector<u8> data_;
+    Widened request_;
     std::vector<u64> array_;
 };
 
@@ -1098,7 +1083,7 @@ NTSTATUS afd_ioctl(Call& c, const std::shared_ptr<File>& f, u64 event, u64 apc, 
     auto ep = f->sock;
     u32 op = (code >> 2) & 0x3FF;
     if ((code >> 12) != 0x12) return st::INVALID_DEVICE_REQUEST;
-    const Widened widened(op, in, in_len);
+    const WideRequest wide(op, in, in_len);
     bool needs_socket = op != 1 && op != 9 && op != 49;
     if (needs_socket && ep->fd < 0) return st::INVALID_PARAMETER;
     switch (op) {

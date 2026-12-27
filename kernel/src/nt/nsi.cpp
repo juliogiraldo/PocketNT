@@ -18,6 +18,7 @@
 #include "../boot.hpp"
 #include "../log.hpp"
 #include "../vm.hpp"
+#include "widen.hpp"
 
 namespace pn {
 
@@ -442,6 +443,16 @@ void copy_part(const std::string& s, u64 to, u32 n) {
 
 NTSTATUS nsi_ioctl(u32 code, u64 in, u32 in_len, u64 out, u32 out_len, u64& info) {
     info = 0;
+    Widened wide;
+    const u64 narrow = in;
+    if (g_wow) {
+        const char* kinds = code == 0x120007   ? "PPPP44PP4P44"
+                            : code == 0x12000F ? "PPPP44PPPPPPPP"
+                            : code == 0x12001B ? "PPPP44PPPPPPPPP"
+                            : code == 0x120013 ? "PPPP44PPPP"
+                                               : nullptr;
+        if (kinds && !wide.fields(kinds, in, in_len)) return st::INVALID_PARAMETER;
+    }
     if (code == 0x12001F && in_len >= 0x48) {  // register for changes: {.., +0x40: where a handle goes}
         static std::atomic<u64> next{1};
         if (u64 to = *gp<u64>(in + 0x40)) *gp<u64>(to) = next++;
@@ -517,7 +528,9 @@ NTSTATUS nsi_ioctl(u32 code, u64 in, u32 in_len, u64 out, u32 out_len, u64& info
                 any = true;
                 for (u64 i = 0; i < rows.size() && i < room; ++i) copy_part(rows[i].part[k], to + n * i, n);
             }
-            *gp<u64>(in + 0x68) = any ? std::min<u64>(room, rows.size()) : rows.size();
+            const u64 count = any ? std::min<u64>(room, rows.size()) : rows.size();
+            if (g_wow) *gp<u32>(narrow + 0x38) = static_cast<u32>(count);
+            else *gp<u64>(in + 0x68) = count;
             info = out_len;
             return any && rows.size() > room ? 0x80000005 : st::SUCCESS;
         }
