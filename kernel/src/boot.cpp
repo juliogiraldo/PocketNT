@@ -168,9 +168,15 @@ static void setup_kusd() {
 
 // ---- helpers ------------------------------------------------------------------------------
 
+static VmPlacement low_if_x86() {
+    VmPlacement where{};
+    if (g_wow) where.zero_bits = kLow2G;
+    return where;
+}
+
 static u64 alloc_guest(u64 size, u32 prot = PAGE_READWRITE) {
     u64 base = 0, sz = size;
-    if (!nt_success(AddressSpace::get().allocate(base, sz, MEM_RESERVE | MEM_COMMIT, prot))) fatal("out of memory");
+    if (!nt_success(AddressSpace::get().allocate(base, sz, MEM_RESERVE | MEM_COMMIT, prot, low_if_x86()))) fatal("out of memory");
     return base;
 }
 
@@ -245,16 +251,102 @@ constexpr u32 ExceptionList = 0x0, StackBase = 0x8, StackLimit = 0x10, Self = 0x
               DeallocationStack = 0x1478, SameTebFlags = 0x17EE;
 }
 
+// RTL_USER_PROCESS_PARAMETERS for an x86 program: the same as `pp`, with 32-bit fields and its own strings and environment.
+static u64 x86_parameters(u64 pp) {
+    // The strings: where they are in the one and the other.
+    static constexpr u32 kStrings[][2] = {{0x38, 0x24}, {0x50, 0x30}, {0x60, 0x38}, {0x70, 0x40}, {0xB0, 0x70}, {0xC0, 0x78},
+                                          {0xD0, 0x80}, {0xE0, 0x88}, {0x410, 0x2A4}, {0x420, 0x2AC}};
+    constexpr u32 kSize = 0x400;  // more than public headers have: newer versions look at fields after 0x2C0
+    const u64 env = *gp<u64>(pp + 0x80), env_size = env ? *gp<u64>(pp + 0x3F0) : 0;
+    u64 size = kSize;
+    for (auto& f : kStrings) size += align_up(gp<UnicodeString>(pp + f[0])->MaximumLength, 8);
+    const u64 q = alloc_guest(size);
+    auto from = [&](u32 off) { return *gp<u32>(pp + off); };
+    auto at = [&](u32 off) -> u32& { return *gp<u32>(q + off); };
+    at(0x0) = at(0x4) = static_cast<u32>(size);
+    at(0x8) = from(0x8), at(0xC) = from(0xC);
+    // Handles, ConsoleFlags; what follows is the same from StartingX to ShowWindowFlags.
+    at(0x10) = from(0x10), at(0x14) = from(0x18), at(0x18) = from(0x20), at(0x1C) = from(0x28), at(0x20) = from(0x30), at(0x2C) = from(0x48);
+    std::memcpy(gp<void>(q + 0x4C), gp<void>(pp + 0x88), 0x24);
+    at(0x29C) = from(0x408), at(0x2A0) = from(0x40C);  // ProcessGroupId, LoaderThreads
+    u64 to = q + kSize;
+    for (auto& f : kStrings) {
+        const auto* us = gp<UnicodeString>(pp + f[0]);
+        if (!us->Buffer) continue;
+        *gp<u16>(q + f[1]) = us->Length, *gp<u16>(q + f[1] + 2) = us->MaximumLength;
+        at(f[1] + 4) = static_cast<u32>(to);
+        std::memcpy(gp<void>(to), gp<void>(us->Buffer), us->MaximumLength);
+        to += align_up(us->MaximumLength, 8);
+    }
+    if (env_size) {
+        const u64 e = alloc_guest(env_size);
+        std::memcpy(gp<void>(e), gp<void>(env), env_size);
+        at(0x48) = static_cast<u32>(e), at(0x290) = static_cast<u32>(env_size);
+    }
+    return q;
+}
+
+// What a thread of an x86 program has besides: the 32-bit TEB after the other one, its own stack, and its registers at the top
+// of the 64-bit stack, where wow64.dll looks for them (TLS slot 1). The names are those of the public type information.
+static NTSTATUS setup_x86_thread(Thread* th, u64 reserve, u64& top) {
+    const u64 t = th->teb, t32 = t + 0x2000;
+    auto at = [&](u32 off) -> u32& { return *gp<u32>(t32 + off); };
+    u64 sb = 0, ss = align_up(reserve ? reserve : 1 << 20, kAllocationGranularity);
+    NTSTATUS s = AddressSpace::get().allocate(sb, ss, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE, low_if_x86());
+    if (!nt_success(s)) return s;
+    std::memset(gp<void>(t32), 0, 0x2000);  // it is 0x1038 bytes, and something is read behind it
+    at(0x0) = ~0u;                              // ExceptionList: none
+    at(0x4) = static_cast<u32>(sb + ss);        // StackBase
+    at(0x8) = static_cast<u32>(sb);             // StackLimit
+    at(0x18) = static_cast<u32>(t32);           // Self
+    at(0x20) = at(0x6B4) = static_cast<u32>(process().pid);
+    at(0x24) = at(0x6B8) = static_cast<u32>(th->tid);
+    at(0x30) = static_cast<u32>(g_peb32);
+    at(0xC4) = g_config.lcid;
+    const u32 stack = static_cast<u32>(t32 + 0x1AC);  // ActivationStack; the pointer to it is before it
+    at(0x1A8) = stack;
+    at(0x1B0) = at(0x1B4) = stack + 4;          // FrameListCache: an empty list
+    at(0x1AC + 0xC) = 2;
+    at(0x1D4) = 0x4D8 / 4;                      // GdiTebBatch.Offset: full
+    *gp<u16>(t32 + 0xBFA) = 261 * 2;            // StaticUnicodeString
+    at(0xBFC) = static_cast<u32>(t32 + 0xC00);
+    at(0xE0C) = static_cast<u32>(sb);           // DeallocationStack
+    at(0xF70) = static_cast<u32>(t);            // GdiBatchCount: the 64-bit TEB
+    at(0xFDC) = static_cast<u32>(-0x2000);      // WowTebOffset
+    *gp<u64>(t + teb::ExceptionList) = t32;
+    *gp<i32>(t + 0x180C) = 0x2000;              // WowTebOffset
+    // WOW64_CPURESERVED {Flags, Machine}, and the x86 CONTEXT after it.
+    constexpr u32 kContext = 0x2CC;
+    top = align_down(top - 4 - kContext, 16);
+    std::memset(gp<void>(top), 0, 4 + kContext);
+    *gp<u16>(top + 2) = IMAGE_FILE_MACHINE_I386;
+    *gp<u64>(t + 0x1480 + 8) = top;
+    auto reg = [&](u32 off) -> u32& { return *gp<u32>(top + 4 + off); };
+    reg(0x0) = 0x1003F;                         // CONTEXT_i386, all of it
+    reg(0x1C) = 0x27F, reg(0x24) = 0xFFFF;      // FloatSave: control and tag words
+    reg(0x8C) = 0x2B, reg(0x90) = 0x53, reg(0x94) = 0x2B, reg(0x98) = 0x2B, reg(0xBC) = 0x23, reg(0xC8) = 0x2B;
+    reg(0xA4) = static_cast<u32>(th->param);    // Ebx
+    reg(0xB0) = static_cast<u32>(th->start);    // Eax
+    reg(0xB8) = static_cast<u32>(g_ntdll32.RtlUserThreadStart);
+    reg(0xC0) = 0x202;
+    reg(0xC4) = static_cast<u32>(sb + ss - 0x10);
+    reg(0xCC) = 0x27F, reg(0xCC + 0x18) = 0x1F80;  // ExtendedRegisters: FCW, MXCSR
+    th->stack32 = sb;
+    return st::SUCCESS;
+}
+
 NTSTATUS setup_thread_memory(Thread* th, u64 reserve, u64 commit) {
     (void)commit;
     auto& as = AddressSpace::get();
-    u64 t = 0, ts = 0x2000;
-    NTSTATUS s = as.allocate(t, ts, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    const u64 reserve32 = reserve;
+    if (g_wow) reserve = 0x40000;
+    u64 t = 0, ts = g_wow ? 0x4000 : 0x2000;
+    NTSTATUS s = as.allocate(t, ts, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE, low_if_x86());
     if (!nt_success(s)) return s;
     if (!reserve) reserve = 1 << 20;
     reserve = align_up(reserve, kAllocationGranularity);
     u64 sb = 0, ss = reserve;
-    s = as.allocate(sb, ss, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    s = as.allocate(sb, ss, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE, low_if_x86());
     if (!nt_success(s)) return s;
     th->teb = t;
     th->stack_alloc = sb;
@@ -293,6 +385,7 @@ NTSTATUS setup_thread_memory(Thread* th, u64 reserve, u64 commit) {
         *gp<u64>(area + 0x20) = area + 0x2000;
         *gp<u64>(t + kTebChpeV2CpuAreaInfo) = area;
     }
+    if (g_wow) return setup_x86_thread(th, reserve32, th->stack_base);
     return st::SUCCESS;
 }
 
@@ -465,6 +558,7 @@ static std::u16string fewer_processes(const std::u16string& image, const std::u1
 
     NTSTATUS s;
     auto exe = open_image_section(dos_to_nt(spec.image), s);
+    g_wow = exe && exe->img.x86();
     if (exe && x64_allowed()) g_ec = exe->img.machine == IMAGE_FILE_MACHINE_AMD64 && !exe->img.il_only;
     // A program that cannot be moved has its place before anything else takes some of it.
     u64 eb = 0;
@@ -493,6 +587,28 @@ static std::u16string fewer_processes(const std::u16string& image, const std::u1
     g_ntdll.LdrSystemDllInitBlock = pe_export(nb, "LdrSystemDllInitBlock");
     if (!g_ntdll.LdrInitializeThunk || !g_ntdll.RtlUserThreadStart) fatal("ntdll.dll lacks its entry points");
     bind_syscalls(nb, "ntdll.dll");
+    if (g_wow) {
+        // The other ntdll, and where it is: PS_SYSTEM_DLL_INIT_BLOCK, which Windows' kernel fills in too.
+        auto other = open_image_section(u"\\??\\C:\\Windows\\SysWOW64\\ntdll.dll", s);
+        if (!other || !nt_success(s = map_image(other, g_ntdll32.base))) fatal("cannot map the 32-bit ntdll.dll (0x%x)", s);
+        g_ntdll32.RtlUserThreadStart = pe_export(g_ntdll32.base, "RtlUserThreadStart");
+        const u64 block = g_ntdll.LdrSystemDllInitBlock;
+        if (!block) fatal("ntdll.dll has no LdrSystemDllInitBlock");
+        PN_INFO("[wow] an x86 program; its ntdll at %llx, init block of 0x%x bytes", (unsigned long long)g_ntdll32.base, *gp<u32>(block));
+        u64 at = align_down(block, kPage), n = 2 * kPage;
+        u32 old, ignored;
+        as.protect(at, n, PAGE_READWRITE, old);
+        *gp<u64>(block + 8) = g_ntdll32.base - other->img.image_base;
+        *gp<u64>(block + 0x10) = nb - ntdll->img.image_base;
+        const char* const names[] = {"LdrInitializeThunk", "KiUserExceptionDispatcher", "KiUserApcDispatcher", "KiUserCallbackDispatcher",
+            "ExpInterlockedPopEntrySListFault", "ExpInterlockedPopEntrySListResume", "ExpInterlockedPopEntrySListEnd",
+            "RtlUserThreadStart", "RtlpQueryProcessDebugInformationRemote", nullptr, "LdrSystemDllInitBlock"};
+        u64* slot = gp<u64>(block + 0x18);
+        for (const char* name : names) {  // the places of those that newer versions do not have are gone too
+            if (const u64 va = name ? pe_export(g_ntdll32.base, name) : g_ntdll32.base) *slot++ = va;
+        }
+        as.protect(at, n, old, ignored);
+    }
     // The folders of the user's profile. Programs expect the shell to have made them.
     for (const char* d : {"Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos", "Favorites", "Links",
                           "Saved Games", "Searches", "Contacts", "AppData/Local/Temp", "AppData/LocalLow",
@@ -522,8 +638,9 @@ static std::u16string fewer_processes(const std::u16string& image, const std::u1
     prepare_accounts(proc.image_path);
 
     // PEB.
-    u64 p = proc.peb ? proc.peb : alloc_guest(0x1000);
+    u64 p = proc.peb ? proc.peb : alloc_guest(g_wow ? 0x2000 : 0x1000);
     proc.peb = p;
+    if (g_wow) g_peb32 = p + 0x1000;  // where query_remote_process() expects it
     *gp<u64>(p + peb::Mutant) = ~0ull;
     *gp<u64>(p + peb::ImageBaseAddress) = eb;
     *gp<u32>(p + peb::NumberOfProcessors) = g_config.cpus;
@@ -574,6 +691,24 @@ static std::u16string fewer_processes(const std::u16string& image, const std::u1
     *gp<u64>(p + peb::AnsiCodePageData) = acp_data;
     *gp<u64>(p + peb::OemCodePageData) = oem_data;
     *gp<u64>(p + peb::UnicodeCaseTableData) = case_data;
+
+    if (g_wow) {  // PEB32: the same, in 32 bits
+        const u64 q = g_peb32;
+        auto at = [&](u32 off) -> u32& { return *gp<u32>(q + off); };
+        at(0x4) = ~0u;
+        at(0x8) = static_cast<u32>(eb);
+        at(0x38) = static_cast<u32>(am);
+        at(0x58) = static_cast<u32>(acp_data), at(0x5C) = static_cast<u32>(oem_data), at(0x60) = static_cast<u32>(case_data);
+        at(0x64) = g_config.cpus;
+        *gp<int64_t>(q + 0x70) = -2592000ll * 10000000ll;
+        at(0x78) = 0x100000, at(0x7C) = 0x2000, at(0x80) = 0x10000, at(0x84) = 0x1000;
+        at(0x8C) = (0x1000 - 0x800) / 4, at(0x90) = static_cast<u32>(q + 0x800);
+        at(0xA4) = 10, at(0xAC) = static_cast<u16>(g_config.build), at(0xB0) = 2;
+        at(0xB4) = exe->img.subsystem, at(0xB8) = exe->img.subsystem_major, at(0xBC) = exe->img.subsystem_minor;
+        at(0xC0) = (1u << g_config.cpus) - 1;
+        at(0x1D4) = 1;
+        at(0x1F8) = static_cast<u32>(ac);
+    }
 
     // A console program without a terminal still has a console, and so do the programs it starts.
     if (!console_enabled() && !spec.console_windows && (spec.child || exe->img.subsystem == 3)) {
@@ -703,10 +838,13 @@ static std::u16string fewer_processes(const std::u16string& image, const std::u1
     *gp<u64>(pp + upp::Environment) = envp;
     *gp<u64>(pp + upp::EnvironmentSize) = env_chars * 2;
     *gp<u64>(p + peb::ProcessParameters) = pp;
+    if (g_wow) *gp<u32>(g_peb32 + 0x10) = static_cast<u32>(x86_parameters(pp));
 
     // The initial thread.
     auto th = std::make_shared<Thread>();
     th->tid = static_cast<u64>(gettid()) * 8 + 4;
+    th->start = eb + exe->img.entry_rva;
+    if (g_wow) th->param = g_peb32;
     s = setup_thread_memory(th.get(), std::max<u64>(exe->img.stack_reserve, 1 << 20), exe->img.stack_commit);
     if (!nt_success(s)) fatal("cannot allocate the initial thread");
     *gp<u16>(th->teb + teb::SameTebFlags) = 0x400;  // InitialThread: ntdll gives .NET programs their entry point by it

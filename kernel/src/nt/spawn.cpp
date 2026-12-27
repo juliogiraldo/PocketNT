@@ -321,7 +321,7 @@ NTSYS(NtCreateUserProcess) {
         if (machine) wrong_machine(image_nt, machine);
         return s;
     }
-    if (!sec->img.runs() && !(x64_allowed() && (sec->img.machine == IMAGE_FILE_MACHINE_AMD64 || sec->img.machine == IMAGE_FILE_MACHINE_ARM64))) {
+    if (!sec->img.runs() && !sec->img.x86() && !(x64_allowed() && (sec->img.machine == IMAGE_FILE_MACHINE_AMD64 || sec->img.machine == IMAGE_FILE_MACHINE_ARM64))) {
         set_create_state(ci, PsCreateFailExeFormat);
         PN_INFO("[process] cannot start (for another processor, machine %x) %s", sec->img.machine, narrow(image_nt).c_str());
         wrong_machine(image_nt, sec->img.machine);

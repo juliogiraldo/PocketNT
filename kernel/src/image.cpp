@@ -71,7 +71,22 @@ bool x64_allowed() {
     }();
     return yes;
 }
+bool g_wow = false;
+u64 g_peb32 = 0;
+bool x86_allowed() {
+    static const bool yes = [] {
+        const char* v = std::getenv("POCKETNT_X86");  // 0: do without
+        if (v && *v == '0') return false;
+        for (const char16_t* f : {u"System32\\wow64.dll", u"System32\\wow64win.dll", u"System32\\xtajit.dll", u"SysWOW64\\ntdll.dll"}) {
+            ResolvedPath rp;
+            if (!nt_success(resolve_nt_path(std::u16string(u"\\??\\C:\\Windows\\") + f, rp)) || !rp.exists) return false;
+        }
+        return true;
+    }();
+    return yes;
+}
 bool ImageInfo::runs() const {
+    if (x86()) return g_wow && machine == IMAGE_FILE_MACHINE_I386;
     return il_only || (g_ec ? machine == IMAGE_FILE_MACHINE_AMD64 : machine == IMAGE_FILE_MACHINE_ARM64);
 }
 void ec_mark(u64 at, u64 size, bool native) {
@@ -193,7 +208,7 @@ static NTSTATUS parse_headers(int fd, const u8* hdr, ssize_t n, ImageInfo& out, 
     out.characteristics = rd<u16>(fh + 18);
     const u16 magic = rd<u16>(oh);
     if (magic != 0x20B && magic != 0x10B) return st::INVALID_IMAGE_FORMAT;
-    const bool wide = magic == 0x20B;  // PE32+
+    const bool wide = out.wide = magic == 0x20B;
     out.entry_rva = rd<u32>(oh + 0x10);
     out.image_base = wide ? rd<u64>(oh + 0x18) : rd<u32>(oh + 0x1C);
     out.os_major = rd<u16>(oh + 0x28);
@@ -236,9 +251,9 @@ static NTSTATUS parse_headers(int fd, const u8* hdr, ssize_t n, ImageInfo& out, 
         // Only .NET code that is not for 32-bit processes alone: COMIMAGE_FLAGS_ILONLY 1, 32BITREQUIRED 2,
         // which together with 32BITPREFERRED 0x20000 is a wish.
         u32 flags = 0;
-        if (!dir(14) || !read_rva(fd, out, dir(14) + 16, &flags, 4) || !(flags & 1) || ((flags & 2) && !(flags & 0x20000)))
-            return st::INVALID_IMAGE_FORMAT;
-        out.il_only = true;
+        const bool any = dir(14) && read_rva(fd, out, dir(14) + 16, &flags, 4) && flags & 1 && (!(flags & 2) || flags & 0x20000);
+        if (!any && (out.machine != IMAGE_FILE_MACHINE_I386 || !x86_allowed())) return st::INVALID_IMAGE_FORMAT;
+        out.il_only = any;
     }
     if (!out.size_of_image || out.size_of_headers > out.size_of_image) return st::INVALID_IMAGE_FORMAT;
     return st::SUCCESS;
@@ -301,7 +316,7 @@ static void relocate(u8* image, const ImageInfo& img, u64 delta, F&& before) {
 // The mapped headers carry the actual base, as the Windows memory manager does.
 static void write_base(u8* image, const ImageInfo& img, u64 base) {
     u8* oh = image + rd<u32>(image + 0x3C) + 24;
-    if (img.il_only) {
+    if (!img.wide) {
         u32 low = static_cast<u32>(base);
         std::memcpy(oh + 0x1C, &low, 4);
     } else {
@@ -459,7 +474,7 @@ int make_shared_image(const Section& sec, const std::string& name, Origin& o) {
 }
 
 int shared_image(const Section& sec, Origin& o) {
-    if (g_images.empty() || sec.img.il_only || sec.img.size_of_image < kPage) return -1;
+    if (g_images.empty() || !sec.img.wide || sec.img.size_of_image < kPage) return -1;
     bool installed = false;
     for (auto& d : g_installed) installed |= sec.host_path.compare(0, d.size(), d) == 0;
     if (!installed || !origin_of(sec.fd, sec.host_path, o)) return -1;
@@ -579,7 +594,7 @@ NTSTATUS map_image(const std::shared_ptr<Section>& sec, u64& base) {
         if (base) return s;  // caller asked for a fixed address
         if (!img.reloc_rva && !(img.dll_characteristics & 0x40)) return st::CONFLICTING_ADDRESSES;
         at = 0;
-        s = as.map_view(at, img.size_of_image, MEM_IMAGE, PAGE_READWRITE, -1, 0, false, sec, img.il_only ? 0xFFFFFFFF : 0);
+        s = as.map_view(at, img.size_of_image, MEM_IMAGE, PAGE_READWRITE, -1, 0, false, sec, img.x86() ? kLow2G : img.wide ? 0 : 0xFFFFFFFF);
         if (!nt_success(s)) return s;
     }
     if (!lay_out(*sec, gp<u8>(at), at)) {
@@ -620,7 +635,8 @@ SectionImageInformation image_information(const ImageInfo& img) {
 void pe_exports(u64 base, const std::function<void(const char*, u64)>& fn) {
     u32 lfanew = *gp<u32>(base + 0x3C);
     u64 oh = base + lfanew + 24;
-    u32 rva = *gp<u32>(oh + 0x70), size = *gp<u32>(oh + 0x74);
+    const u32 dirs = *gp<u16>(oh) == 0x10B ? 0x60 : 0x70;
+    u32 rva = *gp<u32>(oh + dirs), size = *gp<u32>(oh + dirs + 4);
     if (!rva || !size) return;
     u64 ed = base + rva;
     u32 nnames = *gp<u32>(ed + 0x18);

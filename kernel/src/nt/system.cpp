@@ -177,8 +177,11 @@ static NTSTATUS process_list(u64 buf, u32 len, u32* ret, ProcessList kind) {
 static NTSTATUS system_info(u32 cls, u64 buf, u32 len, u32* ret) {
     switch (cls) {
         case 0x00:    // SystemBasicInformation
-        case 0x3E:    // SystemEmulationBasicInformation
-            return put_fixed(buf, len, ret, basic_info());
+        case 0x3E: {  // SystemEmulationBasicInformation
+            SystemBasicInformation b = basic_info();
+            if (g_wow && cls == 0x3E) b.MaximumUserModeAddress = kLow2G;
+            return put_fixed(buf, len, ret, b);
+        }
         case 0x01:    // SystemProcessorInformation
         case 0x3F: {  // SystemEmulationProcessorInformation
             struct {
@@ -547,7 +550,7 @@ void ensure_namespace() {
     for (const char16_t* d : {u"\\", u"\\BaseNamedObjects", u"\\Sessions", u"\\Sessions\\1",
                               u"\\Sessions\\1\\BaseNamedObjects", u"\\Sessions\\1\\Windows", u"\\Device",
                               u"\\GLOBAL??", u"\\??", u"\\RPC Control", u"\\Windows", u"\\KernelObjects", u"\\Callback",
-                              u"\\Sessions\\BNOLINKS", u"\\KnownDlls",
+                              u"\\Sessions\\BNOLINKS", u"\\KnownDlls", u"\\KnownDlls32",
                               u"\\Security", u"\\DriverStore", u"\\DriverStore\\Nodes"})
         directory(d);
     std::shared_ptr<Object> ex;
@@ -580,6 +583,7 @@ void ensure_namespace() {
     ResolvedPath lsm;
     if (nt_success(resolve_nt_path(u"\\SystemRoot\\System32\\lsm.dll", lsm)) && lsm.exists) ke::permanent_event(u"\\BaseNamedObjects\\TermSrvReadyEvent");
     Namespace::get().insert(u"\\KnownDlls\\KnownDllPath", std::make_shared<SymbolicLink>(u"C:\\Windows\\System32"), ex);
+    Namespace::get().insert(u"\\KnownDlls32\\KnownDllPath", std::make_shared<SymbolicLink>(u"C:\\Windows\\SysWOW64"), ex);
 }
 
 NTSYS(NtOpenDirectoryObject) {

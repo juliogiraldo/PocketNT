@@ -34,7 +34,7 @@ extern "C" [[noreturn]] void pn_enter(const uint64_t* regs);
 namespace pn {
 
 thread_local Thread* t_self = nullptr;
-NtdllEntry g_ntdll;
+NtdllEntry g_ntdll, g_ntdll32;
 
 static std::shared_ptr<Process> g_process = std::make_shared<Process>();
 Process& process() { return *g_process; }
@@ -1034,6 +1034,7 @@ u64 next_client_id() {
     for (void* s : th->callout_stacks) munmap(s, kAltStack);
     u64 b = th->stack_alloc, z = 0;
     if (b) AddressSpace::get().free(b, z, MEM_RELEASE);
+    if (u64 b32 = th->stack32) AddressSpace::get().free(b32, z = 0, MEM_RELEASE);
     if (g_ec) {  // what the translator had for it, its stack too
         u64 area;
         {

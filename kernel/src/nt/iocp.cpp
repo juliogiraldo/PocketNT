@@ -516,6 +516,7 @@ NTSYS(NtAssociateWaitCompletionPacket) {
     if (!port) return s;
     std::shared_ptr<Object> target;
     if (c.arg(2) == kCurrentProcess) target = process_ref();
+    else if (c.arg(2) == kCurrentThread) target = find_thread(c.th->tid);
     else target = handles().get(c.arg(2));
     if (!target) return st::INVALID_HANDLE;
     if (!target->waitable()) return st::OBJECT_TYPE_MISMATCH;

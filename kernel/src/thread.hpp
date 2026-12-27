@@ -54,6 +54,7 @@ struct Thread : Object {
     u64 teb = 0;
     u64 stack_base = 0;   // high end
     u64 stack_alloc = 0;  // allocation base
+    u64 stack32 = 0;      // the same of the x86 stack, in an x86 program
     u64 start = 0, param = 0;
     u32 exit_status = st::PENDING;
     bool exited = false;
@@ -165,7 +166,7 @@ struct NtdllEntry {
     u64 LdrInitializeThunk = 0, RtlUserThreadStart = 0, KiUserExceptionDispatcher = 0,
         KiUserApcDispatcher = 0, KiUserCallbackDispatcher = 0, KiUserEmulationDispatcher = 0, LdrSystemDllInitBlock = 0;
 };
-extern NtdllEntry g_ntdll;
+extern NtdllEntry g_ntdll, g_ntdll32;  // the second: the x86 one, in an x86 program
 
 // Allocates a TEB and stack for a new thread.
 NTSTATUS setup_thread_memory(Thread* th, u64 stack_reserve, u64 stack_commit);
