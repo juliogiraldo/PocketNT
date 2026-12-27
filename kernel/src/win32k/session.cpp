@@ -260,7 +260,7 @@ u64 shm_alloc(u64 size) {
     HeapGuard g;
     Root* r = root();
     u64 total;
-    int bin = bin_of(size + sizeof(Block), total);
+    int bin = bin_of(std::max<u64>(size, 8) + sizeof(Block), total);  // room for the link of a free block, whatever is asked
     if (bin >= kBins) fatal("session: a block of %llu bytes", (unsigned long long)size);
     u64 b = r->bins[bin];
     const bool reused = b != 0;
