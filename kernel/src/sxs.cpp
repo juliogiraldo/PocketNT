@@ -69,8 +69,9 @@ std::string manifest_of(u64 base) {
         return v;
     };
     const u8* nt = image + rd(image + 0x3C);
-    u32 rva = rd(nt + 0x18 + 0x70 + 2 * 8);
-    if (nt[0x18] != 0x0B || nt[0x19] != 2 || !rva) return {};  // PE32+ only
+    const bool wide = nt[0x19] == 2;  // PE32+; the directories of a PE32 are 0x10 before
+    u32 rva = rd(nt + 0x18 + (wide ? 0x70 : 0x60) + 2 * 8);
+    if (nt[0x18] != 0x0B || !rva) return {};
     const u8* root = image + rva;
     // A directory: 16 bytes, of which two counts at 12, then {id, offset}.
     auto find = [&](const u8* dir, u32 id) -> u32 {

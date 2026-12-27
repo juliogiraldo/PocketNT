@@ -154,12 +154,16 @@ Entry choose(const Node& image, const std::string& lang, bool edge) {
             }
             return best;
         };
-        if (const Node* f = newest("arm64_microsoft.windows.common-controls_6595b64144ccf1df_6.0.", "", "comctl32.dll"))
-            sys32.child("comctl32.dll").put(*f);
-        for (const std::string& l : {lang, std::string("en-US")})
-            if (const Node* f = newest("arm64_microsoft.windows.c..-controls.resources_6595b64144ccf1df_6.0.",
-                                       "_" + lower(l) + "_", "comctl32.dll.mui"))
-                sys32.child(l).child("comctl32.dll.mui").put(*f);
+        auto controls = [&](const std::string& cpu, Entry& to) {
+            if (const Node* f = newest(cpu + "_microsoft.windows.common-controls_6595b64144ccf1df_6.0.", "", "comctl32.dll"))
+                to.child("comctl32.dll").put(*f);
+            for (const std::string& l : {lang, std::string("en-US")})
+                if (const Node* f = newest(cpu + "_microsoft.windows.c..-controls.resources_6595b64144ccf1df_6.0.",
+                                           "_" + lower(l) + "_", "comctl32.dll.mui"))
+                    to.child(l).child("comctl32.dll.mui").put(*f);
+        };
+        controls("arm64", sys32);
+        controls("x86", root.path("Windows/SysWOW64"));
     }
     // WPF looks for the lists of fonts that make up its own here on every 64-bit Windows.
     if (const Node* wpf = at(image, "Windows/Microsoft.NET/FrameworkArm64/v4.0.30319/WPF"))
