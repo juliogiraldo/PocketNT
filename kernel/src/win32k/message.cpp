@@ -7,6 +7,7 @@
 #include "../nls.hpp"
 #include "../syscall.hpp"
 #include "../vm.hpp"
+#include "narrow.hpp"
 #include "window.hpp"
 
 namespace pn::win32k {
@@ -280,6 +281,8 @@ u64 call_client_proc(Call& c, Window* w, u64 proc, bool ansi, u32 msg, u64 wp, u
         u32 msg, pad;
         u64 wParam, lParam, xParam, xpfnProc;
     } in{w->pwnd, msg, 0, wp, lp, proc, pfn};
+    Narrow narrow = Narrow::message(msg, wp, lp);
+    in.lParam = narrow.lp;
     u64 cinfo = c.th->teb + ci::Teb;
     u64 saved_h = *gp<u64>(cinfo + ci::CallbackWnd), saved_p = *gp<u64>(cinfo + ci::CallbackWnd + 8);
     *gp<u64>(cinfo + ci::CallbackWnd) = w->hwnd;
@@ -291,6 +294,8 @@ u64 call_client_proc(Call& c, Window* w, u64 proc, bool ansi, u32 msg, u64 wp, u
     if (!nt_success(s)) PN_INFO("[win32k] message %x: callback failed (0x%x)", msg, s);
     u64 r = 0;
     if (out.size() >= 8) std::memcpy(&r, out.data(), 8);
+    narrow.back();
+    if (g_wow) r = static_cast<u64>(i64(static_cast<i32>(r)));
     return r;
 }
 

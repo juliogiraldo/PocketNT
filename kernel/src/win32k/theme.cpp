@@ -65,14 +65,17 @@ NTSYS(NtUserLoadUserApiHook) {
         std::memcpy(in.text, api_hook().dll, sizeof api_hook().dll);
         std::memcpy(in.text + 260, api_hook().init, sizeof api_hook().init);
     }
-    // The callback runs in this address space and can read the strings where they are.
+    // The callback runs in this address space and can read the strings where they are. An x86 program sees only 2 GB of it.
+    HeapBlock low(g_wow ? sizeof in.text : 0);
+    if (g_wow) std::memcpy(gp<void>(low.p), in.text, sizeof in.text);
+    const char16_t* text = g_wow ? gp<char16_t>(low.p) : in.text;
     auto point = [](UnicodeString& us, const char16_t* text) {
         us.Length = static_cast<u16>(std::char_traits<char16_t>::length(text) * 2);
         us.MaximumLength = us.Length + 2;
         us.Buffer = reinterpret_cast<u64>(text);
     };
-    point(in.dll, in.text);
-    point(in.init, in.text + 260);
+    point(in.dll, text);
+    point(in.init, text + 260);
     thread_local bool busy = false;
     if (busy) return 0;
     busy = true;

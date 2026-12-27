@@ -9,6 +9,7 @@
 #include "../log.hpp"
 #include "../nls.hpp"
 #include "../syscall.hpp"
+#include "narrow.hpp"
 #include "window.hpp"
 
 namespace pn::win32k {
@@ -94,15 +95,19 @@ u64 call_one(Call& c, const WindowHook& h, const HookCall& a) {
         ansi = std::make_unique<AnsiCreate>(a.lp);
         in.third = ansi->at;
     }
+    const bool message = type == WH_CALLWNDPROC || type == WH_CALLWNDPROCRET;
+    Narrow narrow = message ? Narrow::message(a.code, a.wp, a.lp) : Narrow::hook(type, a.code, a.wp, in.third);
+    (message ? in.fourth : in.third) = narrow.lp;
     const u64 info = c.th->teb + ci::Teb;
     const u32 before = t.hook;
     const u64 before_lp = t.hook_lp, current = *gp<u64>(info + ci::phkCurrent), result = *gp<u64>(info + ci::hookResult);
     t.hook = h.id;
-    t.hook_lp = ansi ? a.lp : 0;
+    t.hook_lp = ansi || (!message && narrow.lp != a.lp) ? a.lp : 0;
     *gp<u64>(info + ci::phkCurrent) = info;  // CallNextHookEx only looks whether there is one
     if (type == WH_CALLWNDPROCRET) *gp<u64>(info + ci::hookResult) = a.result;
     std::vector<u8> out;
     NTSTATUS s = user_callback(c, CB_fnDWORD, &in, sizeof in, &out);
+    narrow.back();
     t.hook = before;
     t.hook_lp = before_lp;
     *gp<u64>(info + ci::phkCurrent) = current;
