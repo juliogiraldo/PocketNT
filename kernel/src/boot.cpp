@@ -315,10 +315,11 @@ static NTSTATUS setup_x86_thread(Thread* th, u64 reserve, u64& top) {
     at(0xFDC) = static_cast<u32>(-kTeb32);      // WowTebOffset
     *gp<u64>(t + teb::ExceptionList) = t32;
     *gp<i32>(t + 0x180C) = kTeb32;              // WowTebOffset
-    // WOW64_CPURESERVED {Flags, Machine}, and the x86 CONTEXT after it.
-    constexpr u32 kContext = 0x2CC;
-    top = align_down(top - 4 - kContext, 16);
-    std::memset(gp<void>(top), 0, 4 + kContext);
+    // WOW64_CPURESERVED {Flags, Machine}, and the x86 CONTEXT after it. wow64.dll writes behind that too: a CONTEXT_EX and the
+    // extended state have their place there.
+    constexpr u32 kContext = 0x2CC, kExtended = 0x800;
+    top = align_down(top - 4 - kContext - kExtended, 16);
+    std::memset(gp<void>(top), 0, 4 + kContext + kExtended);
     *gp<u16>(top + 2) = IMAGE_FILE_MACHINE_I386;
     *gp<u64>(t + 0x1480 + 8) = top;
     auto reg = [&](u32 off) -> u32& { return *gp<u32>(top + 4 + off); };

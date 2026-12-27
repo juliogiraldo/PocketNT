@@ -223,6 +223,11 @@ NTSYS(NtUserUnregisterClass) {
         set_last_error(c, 1412);  // ERROR_CLASS_HAS_WINDOWS
         return 0;
     }
+    if (const u64 menu = c.arg(2)) {  // the names of its menu, which user32 made room for when it registered the class, and frees now
+        *gp<u64>(menu) = *gp<u64>(k->cls + cls::menuNameA);
+        *gp<u64>(menu + 8) = *gp<u64>(k->cls + cls::menuNameW);
+        *gp<u64>(menu + 16) = 0;
+    }
     std::erase(classes().all, k);
     heap_free(k->cls);
     shm_delete(k);
