@@ -628,6 +628,8 @@ static std::u16string fewer_processes(const std::u16string& image, const std::u1
 
     // The program.
     std::u16string image_dos = spec.image;
+    // One separator, but for a share's first two: ntdll of x86 programs damages its heap with "C:\\\\a.exe".
+    for (size_t i = 2; (i = image_dos.find(u"\\\\", i)) != std::u16string::npos;) image_dos.erase(i, 1);
     if (!exe) exe = open_image_section(dos_to_nt(image_dos), s);
     if (!exe) fatal("cannot open %s (0x%x)", narrow(image_dos).c_str(), s);
     if (!exe->img.runs()) fatal("%s is not a 64-bit program", narrow(image_dos).c_str());
