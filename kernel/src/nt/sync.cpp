@@ -221,6 +221,16 @@ NTSYS(NtClearEvent) {
 }
 NTSYS(NtSetEventBoostPriority) { return event_op(c, 0); }
 
+// (EventHandle, Lock): as with NtAlertThreadByThreadIdEx, the lock is a hint. No previous state is asked for.
+NTSYS(NtSetEventEx) {
+    NTSTATUS s;
+    auto ev = ref_as<Event>(c.arg(0), ObjType::Event, s);
+    if (!ev) return s;
+    std::lock_guard lk(wait_mutex());
+    ev->set(true);
+    return st::SUCCESS;
+}
+
 NTSYS(NtQueryEvent) {
     NTSTATUS s;
     auto ev = ref_as<Event>(c.arg(0), ObjType::Event, s);

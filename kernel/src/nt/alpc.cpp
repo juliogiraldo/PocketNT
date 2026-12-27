@@ -81,7 +81,7 @@ constexpr u16 LPC_REQUEST = 1, LPC_REPLY = 2, LPC_DATAGRAM = 3, LPC_PORT_CLOSED 
               LPC_CONNECTION_REPLY = 11, LPC_CANCELED = 12, LPC_CONTINUATION_REQUIRED = 0x2000, LPC_KERNELMODE_MESSAGE = 0x8000;
 
 constexpr u32 ALPC_MSGFLG_RELEASE_MESSAGE = 0x10000, ALPC_MSGFLG_SYNC_REQUEST = 0x20000,
-              ALPC_MSGFLG_WAIT_ALERTABLE = 0x200000;
+              ALPC_MSGFLG_WAIT_ALERTABLE = 0x200000, ALPC_MSGFLG_WOW64_CALL = 0x80000000;
 constexpr u32 PORT_INDIRECT_HANDLES = 0x2000000;  // in ALPC_PORT_ATTRIBUTES.Flags
 constexpr u32 ALPC_SYNC_CONNECTION = 0x20000;
 
@@ -371,6 +371,51 @@ u64 attribute(u64 attrs, u32 which) {  // like AlpcGetMessageAttribute
     }
     return 0;
 }
+
+// The attributes of an x86 program. wow64.dll hands them over as they are, with ALPC_MSGFLG_WOW64_CALL; the messages themselves
+// have the layout of 64 bits there too. Here is a copy as the rest of this file knows them.
+class WideAttributes {
+  public:
+    WideAttributes(u64 attrs, bool narrow) : narrow_(narrow ? attrs : 0), at_(attrs) {
+        if (!narrow_) return;
+        std::memset(wide_, 0, sizeof wide_);
+        at_ = reinterpret_cast<u64>(wide_);
+        *gp<u64>(at_) = *gp<u64>(narrow_);
+        copy(*gp<u32>(narrow_ + 4), true);
+    }
+    u64 get() const { return at_; }
+    // Gives the program what was written: the attributes that are valid now.
+    void put_back() {
+        if (!narrow_) return;
+        *gp<u32>(narrow_ + 4) = *gp<u32>(at_ + 4);
+        copy(*gp<u32>(at_ + 4), false);
+    }
+
+  private:
+    void copy(u32 which, bool widen) {
+        // The sizes of the fields where a pointer has 8 bytes, 'P' being a pointer or handle, and '4' a number.
+        static constexpr std::pair<u32, const char*> kinds[] = {
+            {ATTR_SECURITY, "4PP"}, {ATTR_VIEW, "4PPP"}, {ATTR_CONTEXT, "PP444"}, {ATTR_HANDLE, "4P44"}};
+        const u32 have = *gp<u32>(narrow_);
+        u64 n = narrow_ + 8;
+        for (auto [bit, fields] : kinds) {
+            if (!(have & bit)) continue;
+            u64 w = attribute(at_, bit);
+            for (const char* f = fields; *f; ++f, n += 4) {
+                const bool pointer = *f == 'P';
+                if (pointer) w = align_up(w, 8);
+                if (which & bit) {
+                    if (!widen) *gp<u32>(n) = *gp<u32>(w);
+                    else if (pointer) *gp<u64>(w) = static_cast<u64>(static_cast<i64>(*gp<i32>(n)));
+                    else *gp<u32>(w) = *gp<u32>(n);
+                }
+                w += pointer ? 8 : 4;
+            }
+        }
+    }
+    u64 narrow_, at_;
+    alignas(8) u8 wide_[0x100];
+};
 
 struct Attached {  // as AlpcMessage::Attached, outside shared memory
     std::string handle;
@@ -1126,8 +1171,11 @@ NTSYS(NtAlpcSendWaitReceivePort) {
     u64 recv = c.arg(4), len_ptr = c.arg(5);
     u32 wait_id = 0;
     int side = p->kind != Port::Client;  // 1: we are the server
+    const bool narrow = g_wow && flags & ALPC_MSGFLG_WOW64_CALL;
     if (c.arg(2)) {
-        s = send_message(p, flags, c.arg(2), c.arg(3), wait_id);
+        WideAttributes attrs(c.arg(3), narrow);
+        s = send_message(p, flags, c.arg(2), attrs.get(), wait_id);
+        attrs.put_back();
         if (!nt_success(s)) return s;
     }
     if (!recv) return st::SUCCESS;
@@ -1182,7 +1230,9 @@ NTSYS(NtAlpcSendWaitReceivePort) {
         return s;
     }
     if (result != st::SUCCESS) return result;
-    give(p, in, recv, c.arg(6));
+    WideAttributes attrs(c.arg(6), narrow);
+    give(p, in, recv, attrs.get());
+    attrs.put_back();
     return st::SUCCESS;
 }
 
